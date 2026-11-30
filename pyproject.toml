@@ -17,5 +17,8 @@ cryptolab = "secure_messaging.__main__:main"
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+"secure_messaging.ui" = ["assets/*.png", "assets/*.ico"]
+
 [tool.pytest.ini_options]
 pythonpath = ["src"]

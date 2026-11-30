@@ -25,3 +25,11 @@ ConsoleMenu --> AppConfig
 ConsoleMenu --> User
 CryptoException <|-- KeyExpiredException
 CryptoException <|-- KeyRevokedException
+Desktop --> SecureMessenger
+Desktop --> KeyService
+Desktop --> AuditLogger
+Desktop --> AppConfig
+Desktop --> User
+Desktop --> CipherFactory
+Desktop ..> VerificationKey : imports public DER
+Desktop ..> User : selected demo profile
