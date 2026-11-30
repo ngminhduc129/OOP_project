@@ -1,0 +1,49 @@
+@startuml
+title UC1 — Mã hóa RSA hybrid (RSA-OAEP + AES-256-GCM)
+autonumber
+skinparam shadowing false
+hide footbox
+
+participant SecureMessenger as Messenger
+participant RsaCipher as RSA
+participant secrets as RNG
+participant AesCipher as AES
+participant AESGCM as GCM
+participant "Khóa công khai RSA\ncủa người nhận" as PublicKey
+
+note over Messenger, RSA
+  Luồng thành công của send(data) sau khi chọn RsaCipher.
+end note
+Messenger -> RSA : encrypt(data)
+RSA -> RSA : CipherBase.encrypt kiểm tra data\nrồi gọi do_encrypt(data)
+
+group Mã hóa dữ liệu bằng khóa AES mới
+  RSA -> RNG : token_bytes(32)
+  RNG --> RSA : aes_key
+  RSA -> AES : AesCipher(aes_key)
+  AES -> GCM : AESGCM(aes_key)
+  RSA -> AES : encrypt(data)
+  AES -> AES : do_encrypt(data) gọi generate_nonce()
+  AES -> RNG : token_bytes(12)
+  RNG --> AES : nonce
+  AES -> AES : _encrypt_with_nonce(data, nonce)
+  AES -> GCM : encrypt(nonce, data, None)
+  GCM --> AES : ciphertext || tag (16 byte)
+  AES --> RSA : body = nonce || ciphertext || tag
+end
+
+group Bọc khóa AES theo QT5
+  RSA -> PublicKey : encrypt(aes_key, OAEP)
+  note over RSA, PublicKey
+    OAEP dùng SHA-256, MGF1(SHA-256) và label=None.
+  end note
+  PublicKey --> RSA : wrapped_key
+end
+
+RSA -> RSA : L = len(wrapped_key).to_bytes(2, "big")
+RSA --> Messenger : L || wrapped_key || body
+note over Messenger, RSA
+  QT11 — Hai byte đầu lưu độ dài khóa đã bọc, theo thứ tự big-endian.
+  Sau khóa đã bọc là nonce 12 byte, bản mã AES và tag 16 byte.
+end note
+@enduml
