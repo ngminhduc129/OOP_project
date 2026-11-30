@@ -32,6 +32,33 @@ def rsa():
     return KeyService(InMemoryKeyRepository()).generate("alice", "RSA")
 
 
+def test_uc7_revoke_then_sign_audit(tmp_path, ecc):
+    from secure_messaging.__main__ import services
+
+    config = {"key_dir": tmp_path / "keys", "audit_path": tmp_path / "audit.jsonl"}
+    admin = User("admin", "admin")
+    alice = User("Alice")
+    _, admin_keys, audit = services(config, admin, lambda: b"pw-test")
+    messenger, alice_keys, _ = services(config, alice, lambda: b"pw-test")
+    alice_keys.save("Alice", ecc)
+    messenger.set_signer(EcdsaSigner())
+    with pytest.raises(PermissionError):
+        alice_keys.revoke("Alice", alice)
+    with pytest.raises(CryptoException):
+        admin_keys.revoke("unknown", admin)
+    admin_keys.revoke("Alice", admin)
+    with pytest.raises(CryptoException):
+        admin_keys.revoke("Alice", admin)
+    with pytest.raises(KeyRevokedException):
+        messenger.sign(b"private document", "Alice")
+    revoke, failed, viewed = map(json.loads, audit.read_all(admin))
+    assert viewed["action"] == "view_log"
+    assert datetime.fromisoformat(revoke.pop("time")).utcoffset() == timedelta(0)
+    assert revoke == {"user": "admin", "action": "revoke", "result": "ok", "owner": "Alice"}
+    assert failed["user"] == "Alice" and failed["action"] == "sign"
+    assert failed["result"] == "error" and failed["reason"] == "Key revoked"
+
+
 def test_tc14_private(ecc):
     assert not hasattr(ecc.private, "export")
     assert b"ENCRYPTED PRIVATE KEY" in ecc.private.export_encrypted(b"pw-test")
@@ -101,7 +128,8 @@ def test_tc23_audit(tmp_path, keys):
     audit.subscribe(messenger)
     messenger.set_cipher(CipherFactory.create_symmetric(CipherType.AES, b"x"*32))
     messenger.send(b"sensitive message")
-    line, = audit.read_all(User("staff", "admin"))
+    line, viewed = audit.read_all(User("staff", "admin"))
+    assert json.loads(viewed)["action"] == "view_log"
     assert "sensitive message" not in line
     record = json.loads(line)
     assert set(record) == {"time", "user", "action", "algorithm", "result"}
@@ -141,8 +169,25 @@ def test_tc29_size(keys, rsa):
 
 
 def test_tc30_log_access(tmp_path):
+    path = tmp_path / "audit"
+    audit = AuditLogger(path)
     with pytest.raises(PermissionError):
-        AuditLogger(tmp_path / "audit").read_all(User("alice"))
+        audit.read_all(User("alice"))
+    assert not path.exists()
+
+
+def test_uc8_records_each_admin_view(tmp_path):
+    path = tmp_path / "audit"
+    audit = AuditLogger(path)
+    first = audit.read_all(User("staff", "admin"))
+    second = audit.read_all(User("admin", "admin"))
+    assert first == second[:1]
+    assert len(second) == 2
+    assert path.read_text(encoding="utf-8").splitlines() == second
+    for line, name in zip(second, ("staff", "admin")):
+        event = json.loads(line)
+        assert datetime.fromisoformat(event.pop("time")).utcoffset() == timedelta(0)
+        assert event == {"user": name, "action": "view_log", "result": "ok"}
 
 
 def test_tc31_wrong_password(tmp_path, ecc):

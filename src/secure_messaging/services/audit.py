@@ -1,4 +1,5 @@
 import json
+from datetime import datetime, timezone
 from pathlib import Path
 from secure_messaging.infrastructure.exceptions import CryptoException
 
@@ -11,20 +12,29 @@ class AuditLogger:
         messenger.subscribe(self.on_message_processed)
 
     def on_message_processed(self, event):
-        record = {field: event[field] for field in ("time", "user", "action", "algorithm", "result")}
+        record = {field: event[field] for field in ("time", "user", "action", "result")}
+        record.update({field: event[field] for field in ("algorithm", "owner", "reason") if field in event})
+        self._append(record)
+
+    def _append(self, record):
+        line = json.dumps(record, ensure_ascii=True)
         try:
             self._path.parent.mkdir(exist_ok=True, parents=True)
             with self._path.open("a", encoding="utf-8") as stream:
-                stream.write(json.dumps(record, ensure_ascii=True) + "\n")
+                stream.write(line + "\n")
         except OSError as exc:
             raise CryptoException("Cannot append audit log") from exc
+        return line
 
     def read_all(self, requester):
         if not requester.is_admin():
             raise PermissionError("Administrator role required")
         try:
-            return self._path.read_text(encoding="utf-8").splitlines()
+            lines = self._path.read_text(encoding="utf-8").splitlines()
         except FileNotFoundError:
-            return []
+            lines = []
         except OSError as exc:
             raise CryptoException("Cannot read audit log") from exc
+        lines.append(self._append(dict(time=datetime.now(timezone.utc).isoformat(),
+                                       user=requester.name, action="view_log", result="ok")))
+        return lines

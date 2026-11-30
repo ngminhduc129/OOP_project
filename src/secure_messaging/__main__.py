@@ -9,18 +9,22 @@ from secure_messaging.services.messenger import SecureMessenger
 from secure_messaging.ui.console import ConsoleMenu
 
 
+def services(config, user, password):
+    keys = KeyService(FileKeyRepository(config.get("key_dir"), password))
+    messenger = SecureMessenger(keys, user)
+    audit = AuditLogger(config.get("audit_path"))
+    audit.subscribe(messenger)
+    audit.subscribe(keys)
+    return messenger, keys, audit
+
+
 def main():
     try:
         config = AppConfig().load()
         name = getuser()
         user = User(name, "admin" if name in config.get("admins") else "user")
-        repo = FileKeyRepository(config.get("key_dir"),
-                                 lambda: getpass("Mật khẩu kho khóa: ").encode())
-        keys = KeyService(repo)
-        messenger = SecureMessenger(keys, user)
-        audit = AuditLogger(config.get("audit_path"))
-        audit.subscribe(messenger)
-        ConsoleMenu(messenger, keys, audit, user, config).run()
+        session = services(config, user, lambda: getpass("Mật khẩu kho khóa: ").encode())
+        ConsoleMenu(*session, user, config).run()
     except CryptoException as exc:
         raise SystemExit(str(exc)) from exc
     except (KeyboardInterrupt, EOFError):
