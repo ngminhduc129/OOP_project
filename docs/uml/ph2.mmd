@@ -16,6 +16,8 @@ SecureMessenger o-- ICipher
 SecureMessenger ..> HashService
 SecureMessenger ..> DigitalSignature
 AuditLogger ..> SecureMessenger : subscribes
+AuditLogger ..> KeyService : observes key revocation
+AuditLogger ..> User : checks admin role and records viewer
 ConsoleMenu --> SecureMessenger
 ConsoleMenu --> AuditLogger
 ConsoleMenu --> KeyService
@@ -23,3 +25,11 @@ ConsoleMenu --> AppConfig
 ConsoleMenu --> User
 CryptoException <|-- KeyExpiredException
 CryptoException <|-- KeyRevokedException
+Desktop --> SecureMessenger
+Desktop --> KeyService
+Desktop --> AuditLogger
+Desktop --> AppConfig
+Desktop --> User
+Desktop --> CipherFactory
+Desktop ..> VerificationKey : imports public DER
+Desktop ..> User : selected demo profile

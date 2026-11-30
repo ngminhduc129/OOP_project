@@ -11,6 +11,10 @@ from secure_messaging.infrastructure.key_errors import KeyExpiredException, KeyR
 class KeyService:
     def __init__(self, repository: IKeyRepository):
         self._repo = repository
+        self._observers = []
+
+    def subscribe(self, callback):
+        self._observers.append(callback)
 
     def generate(self, owner, algorithm, bits=None, days=365):
         if not owner.strip() or not isinstance(days, int) or not 1 <= days <= 36500:
@@ -38,6 +42,13 @@ class KeyService:
         if not requester.is_admin():
             raise PermissionError("Administrator role required")
         self._repo.revoke(owner)
+        event = dict(time=datetime.now(timezone.utc).isoformat(), user=requester.name,
+                     action="revoke", owner=owner, result="ok")
+        for observe in self._observers:
+            try:
+                observe(event.copy())
+            except CryptoException as exc:
+                raise CryptoException("Khóa đã thu hồi nhưng không ghi được nhật ký.") from exc
 
     def ensure_usable(self, owner):
         if self._repo.is_revoked(owner):

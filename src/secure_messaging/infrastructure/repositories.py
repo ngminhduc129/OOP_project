@@ -60,9 +60,10 @@ class FileKeyRepository:
             raise CryptoException("Cannot unlock stored key") from exc
 
     def revoke(self, owner):
-        _, count = self._execute("UPDATE keys SET revoked=1 WHERE owner=?", (owner,))
+        _, count = self._execute("UPDATE keys SET revoked=1 WHERE owner=? AND revoked=0", (owner,))
         if not count:
-            raise CryptoException("Unknown owner")
+            self.is_revoked(owner)  # Raises for an unknown owner.
+            raise CryptoException("Khóa đã được thu hồi trước đó.")
 
     def is_revoked(self, owner):
         row, _ = self._execute("SELECT revoked FROM keys WHERE owner=?", (owner,))
@@ -88,7 +89,8 @@ class InMemoryKeyRepository:
             raise CryptoException("Unknown owner") from exc
 
     def revoke(self, owner):
-        self.load(owner)
+        if self.is_revoked(owner):
+            raise CryptoException("Khóa đã được thu hồi trước đó.")
         self._revoked.add(owner)
 
     def is_revoked(self, owner):
