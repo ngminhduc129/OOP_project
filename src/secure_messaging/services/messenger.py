@@ -2,6 +2,7 @@ from datetime import datetime, timezone
 from secure_messaging.entities.identity import DigitalSignature
 from secure_messaging.business.signing.signers import HashService
 from secure_messaging.infrastructure.exceptions import CryptoException
+from secure_messaging.infrastructure.key_errors import KeyRevokedException
 
 
 class SecureMessenger:
@@ -21,13 +22,19 @@ class SecureMessenger:
 
     def _operation(self, action, algorithm, perform):
         result = "error"
+        reason = None
         try:
             value = perform()
             result = "invalid" if value is False else "ok"
             return value
+        except KeyRevokedException:
+            reason = "Key revoked"
+            raise
         finally:
             event = dict(time=datetime.now(timezone.utc).isoformat(), user=self._user.name,
                          action=action, algorithm=algorithm, result=result)
+            if reason:
+                event["reason"] = reason
             for observe in self._observers:
                 observe(event.copy())
 

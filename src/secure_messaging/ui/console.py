@@ -69,17 +69,36 @@ class ConsoleMenu:
         print(*self._logger.read_all(self._user), sep="\n")
 
     def run(self):
-        actions = {"1": ("Sinh và lưu khóa", self.generate), "2": ("Tải khóa công khai", self.public_key),
-                   "3": ("Mã hóa", self.handle_encrypt), "4": ("Giải mã", self.handle_decrypt),
-                   "5": ("Ký số", self.handle_sign), "6": ("Xác minh", self.handle_verify)}
+        groups = [
+            ("Khóa", [("1", "Sinh và lưu khóa", self.generate),
+                      ("2", "Tải khóa công khai", self.public_key)]),
+            ("Mã hóa", [("3", "Mã hóa dữ liệu", self.handle_encrypt),
+                        ("4", "Giải mã dữ liệu", self.handle_decrypt)]),
+            ("Chữ ký", [("5", "Ký văn bản", self.handle_sign),
+                        ("6", "Xác minh chữ ký", self.handle_verify)]),
+        ]
         if self._user.is_admin():
-            actions.update({"7": ("Thu hồi", self.revoke_key), "8": ("Xem nhật ký", self.view_log)})
+            groups.append(("Quản trị", [("7", "Thu hồi khóa", self.revoke_key),
+                                        ("8", "Xem nhật ký", self.view_log)]))
+
+        actions = {}
+        role = "Quản trị viên" if self._user.is_admin() else "Người dùng"
+        menu = ["CryptoLab", f"Tài khoản: {self._user.name}  |  Vai trò: {role}"]
+        for title, entries in groups:
+            menu.extend(("", title))
+            for key, label, handler in entries:
+                menu.append(f"  {key}. {label}")
+                actions[key] = handler
+        menu.extend(("", "  0. Thoát"))
         while True:
-            print(" | ".join(f"{key}. {label}" for key, (label, _) in actions.items()), "| 0. Thoát")
-            choice = input("> ").strip()
+            print("\n" + "\n".join(menu))
+            choice = input(f"Chọn chức năng [0–{len(actions)}]: ").strip()
             if choice == "0":
                 return
+            if choice not in actions:
+                print("Lựa chọn không hợp lệ. Hãy nhập số trong menu.")
+                continue
             try:
-                actions[choice][1]()
+                actions[choice]()
             except (CryptoException, PermissionError, ValueError, KeyError, TypeError) as exc:
                 print("Thao tác thất bại:", exc if isinstance(exc, (CryptoException, PermissionError)) else "Dữ liệu không hợp lệ")

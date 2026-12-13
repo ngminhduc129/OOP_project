@@ -47,10 +47,13 @@ pip install -e ".[dev]"
 ## Chạy chương trình
 
 ```bash
-python -m secure_messaging
+python -m secure_messaging            # Cửa sổ đồ họa
+python -m secure_messaging --console  # Menu bàn phím
 ```
 
-Khóa được lưu trong `data/keys/` và nhật ký trong `data/logs/`, cả hai nằm cạnh chương trình (đường dẫn tương đối, chạy được trên máy khác). Hai thư mục này đã nằm trong `.gitignore`, **không commit khóa lên Git**.
+Trên Windows, nhấp đúp `CryptoLab.pyw` rồi chọn **Alice**, **Bob** hoặc **Admin**. Cả ba chế độ demo đều mở bằng một lần bấm. Admin có thêm mục **Quản trị** để thu hồi khóa và xem nhật ký. Bấm **Đổi chế độ** ở thanh bên để bắt đầu phiên khác. Mật khẩu kho khóa vẫn dùng để bảo vệ khóa riêng.
+
+Khóa được lưu trong `data/keys/` và nhật ký trong `data/audit.jsonl`, cả hai nằm cạnh chương trình (đường dẫn tương đối, chạy được trên máy khác). Thư mục dữ liệu đã nằm trong `.gitignore`, **không commit khóa lên Git**.
 
 ## Chạy kiểm thử
 

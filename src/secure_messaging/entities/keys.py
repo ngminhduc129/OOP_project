@@ -7,14 +7,34 @@ from cryptography.hazmat.primitives.asymmetric import rsa, ec
 from secure_messaging.infrastructure.exceptions import CryptoException
 
 
+def _key_algorithm(key):
+    if isinstance(key, (rsa.RSAPublicKey, rsa.RSAPrivateKey)) and key.key_size >= 2048:
+        return "RSA"
+    if isinstance(key, (ec.EllipticCurvePrivateKey, ec.EllipticCurvePublicKey)) and isinstance(key.curve, ec.SECP256R1):
+        return "ECC"
+    raise CryptoException("Unsupported key")
+
+
+class VerificationKey:
+    """Public DER material supplied by the verifier, without repository metadata."""
+    def __init__(self, der):
+        from cryptography.exceptions import UnsupportedAlgorithm
+        try:
+            key = ser.load_der_public_key(der)
+            self._algorithm = _key_algorithm(key)
+        except (ValueError, TypeError, UnsupportedAlgorithm, CryptoException) as exc:
+            raise CryptoException("Khóa công khai không hợp lệ. Dùng RSA hoặc ECC P-256.") from exc
+        self._data = key.public_bytes(ser.Encoding.DER, ser.PublicFormat.SubjectPublicKeyInfo)
+
+    algorithm = property(lambda self: self._algorithm)
+
+    def export(self):
+        return self._data
+
+
 class AsymmetricKey:
     def __init__(self, key, created_at, expires_at):
-        if isinstance(key, (rsa.RSAPublicKey, rsa.RSAPrivateKey)) and key.key_size >= 2048:
-            self._algorithm = "RSA"
-        elif isinstance(key, (ec.EllipticCurvePrivateKey, ec.EllipticCurvePublicKey)) and isinstance(key.curve, ec.SECP256R1):
-            self._algorithm = "ECC"
-        else:
-            raise CryptoException("Unsupported key")
+        self._algorithm = _key_algorithm(key)
         if any(not isinstance(t, datetime) or t.utcoffset() is None for t in (created_at, expires_at)):
             raise CryptoException("Expected timezone-aware dates")
         self._created_at, self._expires_at = created_at, expires_at
