@@ -1,8 +1,10 @@
 import hashlib
 from typing import Protocol
+
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, padding, utils
+
 from secure_messaging.entities.keys import PrivateKey, PublicKey
 from secure_messaging.infrastructure.exceptions import CryptoException
 

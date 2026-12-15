@@ -1,6 +1,7 @@
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
+
 from secure_messaging.infrastructure.exceptions import CryptoException
 
 
@@ -35,6 +36,6 @@ class AuditLogger:
             lines = []
         except OSError as exc:
             raise CryptoException("Cannot read audit log") from exc
-        lines.append(self._append(dict(time=datetime.now(timezone.utc).isoformat(),
-                                       user=requester.name, action="view_log", result="ok")))
+        lines.append(self._append({"time": datetime.now(UTC).isoformat(),
+                                       "user": requester.name, "action": "view_log", "result": "ok"}))
         return lines

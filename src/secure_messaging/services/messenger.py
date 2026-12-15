@@ -1,6 +1,7 @@
-from datetime import datetime, timezone
-from secure_messaging.entities.identity import DigitalSignature
+from datetime import UTC, datetime
+
 from secure_messaging.business.signing.signers import HashService
+from secure_messaging.entities.identity import DigitalSignature
 from secure_messaging.infrastructure.exceptions import CryptoException
 from secure_messaging.infrastructure.key_errors import KeyRevokedException
 
@@ -31,8 +32,8 @@ class SecureMessenger:
             reason = "Key revoked"
             raise
         finally:
-            event = dict(time=datetime.now(timezone.utc).isoformat(), user=self._user.name,
-                         action=action, algorithm=algorithm, result=result)
+            event = {"time": datetime.now(UTC).isoformat(), "user": self._user.name,
+                         "action": action, "algorithm": algorithm, "result": result}
             if reason:
                 event["reason"] = reason
             for observe in self._observers:
@@ -55,7 +56,7 @@ class SecureMessenger:
         def perform():
             pair = self._keys.ensure_usable(owner)
             value = signer.sign(HashService.sha256(data), pair.private)
-            return DigitalSignature(value, owner, signer.algorithm, datetime.now(timezone.utc))
+            return DigitalSignature(value, owner, signer.algorithm, datetime.now(UTC))
         return self._operation("sign", signer.algorithm, perform)
 
     def verify(self, data, signature, public):

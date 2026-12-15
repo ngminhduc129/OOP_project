@@ -1,9 +1,10 @@
 """Key entities shared by PH1 ciphers and PH2 services."""
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from cryptography.hazmat.primitives import serialization as ser
-from cryptography.hazmat.primitives.asymmetric import rsa, ec
+from cryptography.hazmat.primitives.asymmetric import ec, rsa
+
 from secure_messaging.infrastructure.exceptions import CryptoException
 
 
@@ -46,7 +47,7 @@ class AsymmetricKey:
     expires_at = property(lambda self: self._expires_at)
 
     def is_expired(self):
-        return datetime.now(timezone.utc) >= self.expires_at
+        return datetime.now(UTC) >= self.expires_at
 
 
 class PublicKey(AsymmetricKey):
