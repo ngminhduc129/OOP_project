@@ -1,0 +1,85 @@
+"""Shared SQLite transaction boundary for local multi-user services."""
+
+import sqlite3
+from contextlib import contextmanager
+from pathlib import Path
+
+from secure_messaging.infrastructure.exceptions import CryptoException
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS account (
+ id TEXT PRIMARY KEY, name TEXT NOT NULL, password_hash TEXT NOT NULL,
+ active INTEGER NOT NULL CHECK(active IN (0,1))
+);
+CREATE TABLE IF NOT EXISTS account_role (
+ account_id TEXT NOT NULL REFERENCES account(id), role TEXT NOT NULL,
+ PRIMARY KEY(account_id, role)
+);
+CREATE TABLE IF NOT EXISTS session (
+ token_hash TEXT PRIMARY KEY, account_id TEXT NOT NULL REFERENCES account(id),
+ expires TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS session_account ON session(account_id);
+CREATE TABLE IF NOT EXISTS key_version (
+ id TEXT PRIMARY KEY, owner TEXT NOT NULL REFERENCES account(id), algorithm TEXT NOT NULL,
+ public_der BLOB NOT NULL, encrypted_pem BLOB NOT NULL,
+ starts TEXT NOT NULL, expires TEXT NOT NULL, retired_at TEXT,
+ revoked INTEGER NOT NULL DEFAULT 0 CHECK(revoked IN (0,1)), CHECK(starts < expires)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS one_current_key ON key_version(owner) WHERE retired_at IS NULL;
+CREATE TABLE IF NOT EXISTS transfer (
+ id TEXT PRIMARY KEY, sender TEXT NOT NULL REFERENCES account(id), recipient TEXT NOT NULL,
+ sent_at TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN ('SENT','FAILED')),
+ signing_key_id TEXT REFERENCES key_version(id),
+ recipient_key_id TEXT REFERENCES key_version(id),
+ signing_algorithm TEXT, encryption_algorithm TEXT, reason TEXT, envelope BLOB,
+ CHECK ((status='SENT' AND signing_key_id IS NOT NULL AND recipient_key_id IS NOT NULL
+        AND signing_algorithm IS NOT NULL AND encryption_algorithm IS NOT NULL
+        AND reason IS NULL AND envelope IS NOT NULL)
+    OR (status='FAILED' AND reason IS NOT NULL AND envelope IS NULL))
+);
+CREATE INDEX IF NOT EXISTS transfer_inbox ON transfer(recipient,status,sent_at);
+CREATE INDEX IF NOT EXISTS transfer_history ON transfer(sender,sent_at);
+CREATE TABLE IF NOT EXISTS exchange_audit (
+ seq INTEGER PRIMARY KEY, at TEXT NOT NULL, actor TEXT NOT NULL,
+ action TEXT NOT NULL, subject TEXT NOT NULL, result TEXT NOT NULL
+);
+"""
+
+
+class ExchangeDatabase:
+    def __init__(self, path):
+        self.path = Path(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with self.transaction(write=True) as conn:
+            # executescript commits an existing transaction; this is schema setup only.
+            conn.executescript("BEGIN IMMEDIATE;\n" + _SCHEMA + "\nCOMMIT;")
+
+    @contextmanager
+    def transaction(self, *, write=False):
+        conn = None
+        try:
+            conn = sqlite3.connect(self.path, timeout=10)
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA foreign_keys=ON")
+            conn.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+            yield conn
+            conn.commit()
+        except sqlite3.Error as exc:
+            if conn is not None:
+                conn.rollback()
+            raise CryptoException("Không thể hoàn tất giao dịch SQLite.") from exc
+        except BaseException:
+            if conn is not None:
+                conn.rollback()
+            raise
+        finally:
+            if conn is not None:
+                conn.close()
+
+
+def record_audit(conn, at, actor, action, subject, result="ok"):
+    conn.execute(
+        "INSERT INTO exchange_audit(at,actor,action,subject,result) VALUES (?,?,?,?,?)",
+        (at, actor, action, subject, result),
+    )
