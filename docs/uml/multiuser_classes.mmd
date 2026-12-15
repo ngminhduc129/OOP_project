@@ -1,0 +1,79 @@
+classDiagram
+direction LR
+class ExchangeConsole
+class Exchange
+class AccountService
+class AccessService
+class VersionedKeyService
+class DocumentService
+class ExchangeAudit
+class ExchangeDatabase
+class IAccountRepository {
+ <<interface>>
+}
+class IVersionedKeyRepository {
+ <<interface>>
+}
+class IDocumentRepository {
+ <<interface>>
+}
+class SqliteAccountRepository
+class SqliteVersionedKeyRepository
+class SqliteDocumentRepository
+class Account
+class Session
+class KeyVersion
+class Transfer
+class Document
+class AuditEntry
+class SecureMessenger
+class CipherFactory
+class ICipher {
+ <<interface>>
+}
+class CipherBase
+class RsaCipher
+class EccCipher
+class VerificationKey
+class KeyPair
+class PublicKey
+class PrivateKey
+class KeyService
+class EllipticCurve
+class ECPoint
+ExchangeConsole --> Exchange
+Exchange *-- ExchangeDatabase
+Exchange *-- AccountService
+Exchange *-- AccessService
+Exchange *-- VersionedKeyService
+Exchange *-- DocumentService
+Exchange *-- ExchangeAudit
+AccountService --> AccessService
+AccountService --> IAccountRepository
+AccessService --> IAccountRepository
+VersionedKeyService --> IVersionedKeyRepository
+VersionedKeyService ..> KeyService : reuse generation
+VersionedKeyService ..> KeyVersion
+VersionedKeyService ..> VerificationKey
+DocumentService --> AccessService
+DocumentService --> VersionedKeyService
+DocumentService --> IDocumentRepository
+DocumentService ..> SecureMessenger
+DocumentService ..> CipherFactory
+DocumentService ..> Transfer
+DocumentService ..> Document
+ExchangeAudit --> AccessService
+ExchangeAudit ..> AuditEntry
+IAccountRepository <|.. SqliteAccountRepository
+IDocumentRepository <|.. SqliteDocumentRepository
+IVersionedKeyRepository <|.. SqliteVersionedKeyRepository
+AccountService ..> Session
+Session o-- Account : identity snapshot
+KeyPair *-- PublicKey
+KeyPair *-- PrivateKey
+CipherBase ..|> ICipher
+RsaCipher --|> CipherBase
+EccCipher --|> CipherBase
+CipherFactory ..> ICipher
+EccCipher ..> EllipticCurve
+EllipticCurve ..> ECPoint

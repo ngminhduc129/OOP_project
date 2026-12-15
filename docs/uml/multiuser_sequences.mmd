@@ -1,0 +1,50 @@
+sequenceDiagram
+autonumber
+actor A as Alice
+actor B as Bob
+participant UI as ExchangeConsole
+participant D as DocumentService
+participant X as AccessService
+participant K as VersionedKeyService
+participant M as SecureMessenger + CipherFactory
+participant R as IDocumentRepository/SQLite
+
+A->>UI: Gửi tệp cho Bob
+UI->>D: send(tokenA, Bob, name, bytes, keyPassword)
+D->>X: require_permission(tokenA, document_send)
+D->>K: public hiện hành Bob; private hiện hành Alice
+alt người nhận/khóa không hợp lệ
+  D->>R: commit_outcome(FAILED, no envelope)
+  D-->>UI: Gửi lỗi
+else điều kiện hợp lệ
+  D->>M: sign(metadata và nội dung, private Alice)
+  D->>M: encrypt(gói đã ký, public Bob)
+  D->>X: kiểm lại phiên trong transaction
+  D->>K: kiểm lại tài khoản Bob và hai mã khóa
+  alt còn hợp lệ
+    D->>R: commit_outcome(SENT, ciphertext)
+    D-->>UI: Đã gửi
+  else phiên hoặc khóa đã đổi
+    D->>R: commit_outcome(FAILED, no envelope)
+    D-->>UI: Gửi lỗi
+  end
+end
+
+B->>UI: Mở tài liệu đã nhận
+UI->>D: receive(tokenB, transferId, versionPassword)
+D->>X: require_permission(tokenB, document_receive)
+D->>R: find_received(Bob, transferId)
+alt không thuộc hộp thư Bob
+  D-->>UI: từ chối trước thao tác khóa
+else có gói
+  D->>K: lấy private Bob và public Alice theo đúng mã và thời điểm
+  D->>M: decrypt(ciphertext); verify(metadata và nội dung)
+  alt sai khóa hoặc chữ ký
+    D-->>UI: lỗi, không trả bản rõ
+  else chữ ký đúng
+    D->>X: kiểm lại phiên
+    D->>K: kiểm lại trạng thái hai khóa
+    D-->>UI: trả tài liệu đã xác minh
+    UI-->>B: xem hoặc lưu
+  end
+end
