@@ -53,6 +53,8 @@ def run_desktop(root, config):
 def main():
     parser = argparse.ArgumentParser(description="CryptoLab")
     modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--desktop", action="store_true", help="Giao diện trao đổi tài liệu")
+    modes.add_argument("--demo", action="store_true", help="Mở ba cửa sổ mẫu riêng biệt")
     modes.add_argument("--console", action="store_true", help="Menu nhiều tài khoản (mặc định)")
     modes.add_argument(
         "--legacy-demo", action="store_true", help="Giao diện mẫu cũ, không phải đăng nhập thật"
@@ -65,6 +67,11 @@ def main():
     )
     args = parser.parse_args()
     try:
+        if args.desktop or args.demo:
+            from secure_messaging.ui.exchange_app import launch
+
+            launch(args.db, demo=args.demo)
+            return
         if args.legacy_demo:
             import tkinter as tk
 

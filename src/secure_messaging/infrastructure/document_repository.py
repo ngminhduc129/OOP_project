@@ -3,7 +3,7 @@
 from sqlite3 import Connection
 from typing import Protocol
 
-from secure_messaging.entities.multiuser import Transfer
+from secure_messaging.entities.multiuser import InboxEntry, Transfer
 from secure_messaging.infrastructure.exceptions import CryptoException
 
 _COLUMNS = (
@@ -17,6 +17,7 @@ _COLUMNS = (
     "signing_algorithm",
     "encryption_algorithm",
     "reason",
+    "signing_format_version",
 )
 _FIELDS = ",".join(_COLUMNS)
 
@@ -29,7 +30,7 @@ class IDocumentRepository(Protocol):
     def commit_outcome(
         self, conn: Connection, transfer: Transfer, envelope: bytes | None = None
     ) -> None: ...
-    def list_inbox(self, conn: Connection, owner: str) -> list[Transfer]: ...
+    def list_inbox(self, conn: Connection, owner: str) -> list[InboxEntry]: ...
     def list_sent(self, conn: Connection, owner: str) -> list[Transfer]: ...
     def find_received(
         self, conn: Connection, owner: str, transfer_id: str
@@ -38,19 +39,38 @@ class IDocumentRepository(Protocol):
 
 class SqliteDocumentRepository:
     def commit_outcome(self, conn, transfer, envelope=None):
+        # V1 is read-only after migration. A write must never fall back to V1.
+        metadata = (
+            transfer.signing_key_id,
+            transfer.recipient_key_id,
+            transfer.signing_algorithm,
+            transfer.encryption_algorithm,
+        )
+        if transfer.status == "SENT":
+            if (
+                transfer.signing_format_version != 2
+                or not all(metadata)
+                or not isinstance(envelope, bytes)
+                or not envelope
+            ):
+                raise CryptoException("Giao dịch thiếu thông tin ký hoặc gói mã hóa.")
+        elif transfer.status == "FAILED" and any(
+            value is not None for value in (*metadata, transfer.signing_format_version, envelope)
+        ):
+            raise CryptoException("Giao dịch lỗi không được chứa thông tin khóa hoặc gói mã hóa.")
         values = tuple(getattr(transfer, key) for key in _COLUMNS)
         conn.execute(
-            f"INSERT INTO transfer({_FIELDS},envelope) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            f"INSERT INTO transfer({_FIELDS},envelope) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
             (*values, envelope),
         )
 
     def list_inbox(self, conn, owner):
         rows = conn.execute(
-            f"""SELECT {_FIELDS} FROM transfer
-                               WHERE recipient=? AND status='SENT' ORDER BY sent_at DESC,id""",
+            """SELECT id,sender,sent_at FROM transfer
+               WHERE recipient=? AND status='SENT' ORDER BY sent_at DESC,id""",
             (owner,),
         )
-        return [_transfer(row) for row in rows]
+        return [InboxEntry(*row) for row in rows]
 
     def list_sent(self, conn, owner):
         rows = conn.execute(

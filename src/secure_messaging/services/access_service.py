@@ -1,18 +1,39 @@
 """Resolve caller identity and permissions from a live session, never from UI input."""
 
 import hashlib
+from enum import StrEnum
 
 from secure_messaging.entities.multiuser import stamp, utc_now
 
-_USER = frozenset({"document_send", "document_receive", "own_keys"})
-_ADMIN = frozenset({"account_manage", "assign_roles", "revoke_key", "view_audit"})
+
+class Permission(StrEnum):
+    """Plan names mapped to the existing console and desktop grant values."""
+
+    DOCUMENT_SEND = "document_send"
+    DOCUMENT_RECEIVE = "document_receive"
+    OWN_KEYS = "own_keys"
+    ACCOUNT_MANAGE = "account_manage"
+    ROLE_ASSIGN = "assign_roles"
+    KEY_REVOKE = "revoke_key"
+    AUDIT_READ = "view_audit"
+
+
+_USER = frozenset({Permission.DOCUMENT_SEND, Permission.DOCUMENT_RECEIVE, Permission.OWN_KEYS})
+_ADMIN = frozenset(
+    {
+        Permission.ACCOUNT_MANAGE,
+        Permission.ROLE_ASSIGN,
+        Permission.KEY_REVOKE,
+        Permission.AUDIT_READ,
+    }
+)
 ROLES = {
     "user": _USER,
     "admin": _USER | _ADMIN,
-    "auditor": _USER | {"view_audit"},
-    "key_officer": _USER | {"revoke_key"},
-    "account_manager": _USER | {"account_manage"},
-    "role_manager": _USER | {"assign_roles"},
+    "auditor": _USER | {Permission.AUDIT_READ},
+    "key_officer": _USER | {Permission.KEY_REVOKE},
+    "account_manager": _USER | {Permission.ACCOUNT_MANAGE},
+    "role_manager": _USER | {Permission.ROLE_ASSIGN},
 }
 
 
@@ -23,7 +44,10 @@ def token_hash(token):
 
 
 def permissions(roles):
-    return frozenset().union(*(ROLES[role] for role in roles))
+    try:
+        return frozenset().union(*(ROLES[role] for role in roles))
+    except KeyError as exc:
+        raise PermissionError("Vai trò không hợp lệ.") from exc
 
 
 class AccessService:
@@ -40,6 +64,10 @@ class AccessService:
 
     def require_permission(self, conn, session_token, permission):
         account = self.require_session(conn, session_token)
-        if permission not in permissions(account.roles):
+        if permission not in self.effective_permissions(account):
             raise PermissionError("Tài khoản không có quyền thực hiện thao tác này.")
         return account
+
+    @staticmethod
+    def effective_permissions(account):
+        return permissions(account.roles) if account.active else frozenset()

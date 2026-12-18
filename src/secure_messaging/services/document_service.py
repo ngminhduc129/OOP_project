@@ -11,37 +11,34 @@ from secure_messaging.business.signing.document_payload import (
     unpack,
     validate_document,
 )
-from secure_messaging.business.signing.signers import EcdsaSigner, RsaSigner
 from secure_messaging.entities.cipher_type import CipherType
-from secure_messaging.entities.identity import DigitalSignature, User
-from secure_messaging.entities.multiuser import Transfer, stamp, utc_now
+from secure_messaging.entities.identity import DigitalSignature
+from secure_messaging.entities.multiuser import Transfer, sent_stamp, stamp, utc_now
 from secure_messaging.infrastructure.exceptions import CryptoException
-from secure_messaging.infrastructure.exchange_database import record_audit
+from secure_messaging.infrastructure.key_errors import KeyRevokedException
+from secure_messaging.services.access_service import Permission
 from secure_messaging.services.account_service import normalize_id
 from secure_messaging.services.cipher_factory import CipherFactory
-from secure_messaging.services.messenger import SecureMessenger
+from secure_messaging.services.crypto_context_factory import CryptoContextFactory, signing_profile
+from secure_messaging.services.exchange_audit import ExchangeAudit
 
-_CIPHERS = {"RSA": CipherType.RSA, "ECC": CipherType.ECC}
 _TRANSFER_ID = re.compile(r"[0-9a-f]{32}")
-_SIGNERS = {"RSA": RsaSigner, "ECC": EcdsaSigner}
 
 
-class _BoundKey:
-    """SecureMessenger contract adapter that permits only an already authorized private key."""
-
-    def __init__(self, owner, pair):
-        self._owner, self._pair = owner, pair
-
-    def ensure_usable(self, owner):
-        if owner != self._owner or self._pair is None:
-            raise PermissionError("Không có khóa ký được phép sử dụng.")
-        return self._pair
+def _cipher_type(version):
+    if version.algorithm not in ("RSA", "ECC"):
+        raise CryptoException("Thuật toán khóa không được hỗ trợ.")
+    return CipherType(version.algorithm)
 
 
 class DocumentService:
-    def __init__(self, database, accounts, access, keys, documents, clock=utc_now):
+    def __init__(
+        self, database, accounts, access, keys, documents, clock=utc_now, *, audit=None, crypto=None
+    ):
         self._db, self._accounts, self._access = database, accounts, access
         self._keys, self._documents, self._clock = keys, documents, clock
+        self._audit = audit or ExchangeAudit(database, access, clock)
+        self._crypto = crypto or CryptoContextFactory()
 
     def _recipient(self, conn, recipient, expected_key=None):
         account = self._accounts.get(conn, recipient)
@@ -49,38 +46,57 @@ class DocumentService:
             raise CryptoException("Người nhận không tồn tại hoặc không hoạt động.")
         return self._keys.get_public_key(conn, recipient, expected_key, purpose="encrypt")
 
-    def send(self, token, recipient_id, name, content, key_password):
-        # There is no sender or owner argument; the session identifies the caller.
-        with self._db.transaction() as conn:
-            actor = self._access.require_permission(conn, token, "document_send")
-        outcome = Transfer(uuid4().hex, actor.id, "", stamp(self._clock()), "FAILED")
+    def _check_sender(self, conn, token, expected_owner):
+        if (
+            self._access.require_permission(conn, token, Permission.DOCUMENT_SEND).id
+            != expected_owner
+        ):
+            raise PermissionError("Phiên không thuộc người gửi.")
+
+    def send(self, token, recipient_id, name, content, key_password, *, hash_algorithm="SHA256"):
+        with self._audit.operation(token, "send_document", "") as op:
+            # No transaction ID or history row until a sender has been authorized.
+            with self._db.transaction() as conn:
+                actor = self._access.require_permission(conn, token, Permission.DOCUMENT_SEND)
+                op.actor = actor.id
+            op.subject = uuid4().hex
+            return self._deliver(
+                op, token, actor, recipient_id, name, content, key_password, hash_algorithm
+            )
+
+    def _deliver(self, op, token, actor, recipient_id, name, content, key_password, hash_algorithm):
+        outcome = Transfer(
+            op.subject, actor.id, "", sent_stamp(self._clock()), "FAILED", signing_format_version=2
+        )
         stage = "invalid_recipient"
         try:
             recipient = normalize_id(recipient_id)
             outcome = replace(outcome, recipient=recipient)
             with self._db.transaction() as conn:
-                self._access.require_permission(conn, token, "document_send")
+                self._check_sender(conn, token, actor.id)
                 recipient_key = self._recipient(conn, recipient)
+                kind = _cipher_type(recipient_key)
                 outcome = replace(
-                    outcome,
-                    recipient_key_id=recipient_key.id,
-                    encryption_algorithm=_CIPHERS[recipient_key.algorithm].value,
+                    outcome, recipient_key_id=recipient_key.id, encryption_algorithm=kind.value
                 )
                 stage = "signing_key"
                 signing_key, pem = self._keys.private_material(conn, actor, None, purpose="sign")
-                signer = _SIGNERS[signing_key.algorithm]()
-                outcome = replace(
-                    outcome,
-                    signing_key_id=signing_key.id,
-                    signing_algorithm=signer.algorithm,
-                    sent_at=stamp(self._clock()),
-                )
             stage = "invalid_document"
             document = validate_document(name, content)
+            stage = "invalid_profile"
+            outcome = replace(
+                outcome,
+                signing_key_id=signing_key.id,
+                signing_algorithm=signing_profile(signing_key.algorithm, hash_algorithm),
+                sent_at=sent_stamp(self._clock()),
+            )
             stage = "signing_failed"
             pair = self._keys.unlock(signing_key, pem, key_password)
             try:
-                messenger = SecureMessenger(_BoundKey(actor.id, pair), User(actor.id))
+                messenger = self._crypto.create_context(op, actor.id, pair)
+                signer = self._crypto.create_signer(
+                    outcome.signing_format_version, outcome.signing_algorithm
+                )
                 messenger.set_signer(signer)
                 signature = messenger.sign(
                     signed_bytes(outcome, document), actor.id, signer.algorithm
@@ -88,104 +104,126 @@ class DocumentService:
             finally:
                 pair.private.wipe()
             stage = "encryption_failed"
-            # No recipient private key is read or unlocked during send.
+            # The recipient's private key never enters the sending process.
             public = self._keys.public_material(recipient_key)
-            messenger.set_cipher(
-                CipherFactory.create_asymmetric(_CIPHERS[recipient_key.algorithm], public)
-            )
-            envelope = messenger.send(pack(document, signature.value))
+            messenger.set_cipher(CipherFactory.create_asymmetric(kind, public))
+            envelope = messenger.send(pack(document, signature.value, outcome))
             stage = "delivery_recheck_or_write_failed"
             success = replace(outcome, status="SENT")
             with self._db.transaction(write=True) as conn:
-                self._access.require_permission(conn, token, "document_send")
-                self._recipient(conn, recipient, recipient_key.id)
-                self._keys.get_public_key(conn, actor.id, signing_key.id, purpose="sign")
-                if not recipient_key.valid_at(success.sent_at) or not signing_key.valid_at(
-                    success.sent_at
+                self._check_sender(conn, token, actor.id)
+                latest_recipient = self._recipient(conn, recipient, recipient_key.id)
+                latest_signer = self._keys.get_public_key(
+                    conn, actor.id, signing_key.id, purpose="sign"
+                )
+                if (
+                    latest_recipient != recipient_key
+                    or latest_signer != signing_key
+                    or not recipient_key.valid_at(success.sent_at)
+                    or not signing_key.valid_at(success.sent_at)
                 ):
-                    raise CryptoException("Khóa không hợp lệ tại thời điểm ký gói.")
+                    raise CryptoException("Khóa đã thay đổi hoặc không hợp lệ tại thời điểm ký.")
                 self._documents.commit_outcome(conn, success, envelope)
-                record_audit(conn, stamp(self._clock()), actor.id, "send_document", success.id)
+                op.complete(conn)
             return success
-        except (CryptoException, PermissionError):
-            failed = replace(outcome, reason=stage)
+        except (CryptoException, PermissionError) as exc:
+            if isinstance(exc, KeyRevokedException):
+                stage = "Key revoked"
+            elif isinstance(exc, PermissionError):
+                stage = "denied"
+            # Any SENT row and its audit events have rolled back. Record just one
+            # terminal outcome. If this transaction fails too, propagate the error.
+            failed = Transfer(
+                outcome.id,
+                outcome.sender,
+                outcome.recipient,
+                outcome.sent_at,
+                "FAILED",
+                reason=stage,
+                signing_format_version=None,
+            )
             with self._db.transaction(write=True) as conn:
                 self._documents.commit_outcome(conn, failed)
-                record_audit(
-                    conn, stamp(self._clock()), actor.id, "send_document", failed.id, stage
-                )
+                op.complete(conn, result=stage)
             return failed
 
     def list_inbox(self, token):
-        with self._db.transaction() as conn:
-            owner = self._access.require_permission(conn, token, "document_receive").id
-            return self._documents.list_inbox(conn, owner)
+        return self._list(
+            token, "list_inbox", Permission.DOCUMENT_RECEIVE, self._documents.list_inbox
+        )
 
     def list_sent(self, token):
-        with self._db.transaction() as conn:
-            owner = self._access.require_permission(conn, token, "document_send").id
-            return self._documents.list_sent(conn, owner)
+        return self._list(token, "list_sent", Permission.DOCUMENT_SEND, self._documents.list_sent)
 
-    def _receive_snapshot(self, conn, token, transfer_id):
-        actor = self._access.require_permission(conn, token, "document_receive")
+    def _list(self, token, action, permission, query):
+        with self._audit.operation(token, action, "") as op:
+            with self._db.transaction(write=True) as conn:
+                owner = self._access.require_permission(conn, token, permission).id
+                op.actor = op.subject = owner
+                rows = query(conn, owner)
+                op.complete(conn)
+            return rows
+
+    def _receive_snapshot(self, conn, token, transfer_id, op):
+        actor = self._access.require_permission(conn, token, Permission.DOCUMENT_RECEIVE)
+        op.actor = actor.id
         item = self._documents.find_received(conn, actor.id, transfer_id)
         if item is None:
             raise PermissionError("Không tìm thấy tài liệu trong hộp thư của phiên này.")
         tx, envelope = item
+        try:
+            sent_at = datetime.fromisoformat(tx.sent_at)
+            convert = sent_stamp if tx.signing_format_version == 2 else stamp
+            if sent_at.tzinfo is None or convert(sent_at) != tx.sent_at:
+                raise ValueError
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise CryptoException("Thời điểm gửi không hợp lệ.") from exc
         rk, pem = self._keys.private_material(
             conn, actor, tx.recipient_key_id, purpose="decrypt", sent_at=tx.sent_at
         )
         sk = self._keys.get_public_key(
             conn, tx.sender, tx.signing_key_id, purpose="verify", sent_at=tx.sent_at
         )
-        return actor, tx, envelope, rk, pem, sk
+        return tx, envelope, rk, pem, sk, sent_at
 
     def receive(self, token, transfer_id, key_password):
-        if not isinstance(transfer_id, str) or not _TRANSFER_ID.fullmatch(transfer_id):
-            raise CryptoException("Mã giao dịch không hợp lệ.")
-        with self._db.transaction() as conn:
-            actor = self._access.require_session(conn, token)
-        try:
-            return self._open_verified(token, transfer_id, key_password)
-        except (CryptoException, PermissionError):
-            with self._db.transaction(write=True) as conn:
-                record_audit(
-                    conn, stamp(self._clock()), actor.id, "receive_document", transfer_id, "denied"
-                )
-            raise
+        with self._audit.operation(token, "receive_document", "") as op:
+            if not isinstance(transfer_id, str) or not _TRANSFER_ID.fullmatch(transfer_id):
+                raise CryptoException("Mã giao dịch không hợp lệ.")
+            op.subject = transfer_id
+            return self._open_verified(op, token, transfer_id, key_password)
 
-    def _open_verified(self, token, transfer_id, key_password):
+    def _open_verified(self, op, token, transfer_id, key_password):
         with self._db.transaction() as conn:
-            actor, tx, envelope, rk, pem, sk = self._receive_snapshot(conn, token, transfer_id)
-        signer = _SIGNERS[sk.algorithm]()
+            snapshot = self._receive_snapshot(conn, token, transfer_id, op)
+        tx, envelope, rk, pem, sk, sent_at = snapshot
+        kind = _cipher_type(rk)
+        signer = self._crypto.create_signer(tx.signing_format_version, tx.signing_algorithm)
         if (
-            signer.algorithm != tx.signing_algorithm
-            or _CIPHERS[rk.algorithm].value != tx.encryption_algorithm
+            signer.key_type != sk.algorithm
+            or signer.algorithm != tx.signing_algorithm
+            or kind.value != tx.encryption_algorithm
         ):
             raise CryptoException("Thuật toán trong gói không khớp phiên bản khóa.")
         pair = self._keys.unlock(rk, pem, key_password)
-        raw = doc = signature_bytes = cipher = None
         try:
-            messenger = SecureMessenger(_BoundKey(actor.id, None), User(actor.id))
-            cipher = CipherFactory.create_asymmetric(_CIPHERS[rk.algorithm], pair)
-            messenger.set_cipher(cipher)
-            raw = messenger.receive(envelope)
-            doc, signature_bytes = unpack(raw)
+            messenger = self._crypto.create_context(op, tx.recipient)
+            messenger.set_cipher(CipherFactory.create_asymmetric(kind, pair))
+            doc, signature_bytes = unpack(messenger.receive(envelope), tx)
             messenger.set_signer(signer)
-            signature = DigitalSignature(
-                signature_bytes, tx.sender, signer.algorithm, datetime.fromisoformat(tx.sent_at)
-            )
+            signature = DigitalSignature(signature_bytes, tx.sender, signer.algorithm, sent_at)
             if not messenger.verify(
                 signed_bytes(tx, doc), signature, self._keys.public_material(sk)
             ):
                 raise CryptoException("Chữ ký không hợp lệ; không trả bản rõ.")
+            # Check ownership, permission, exact envelope and both historical key
+            # versions again in the write transaction immediately before release.
             with self._db.transaction(write=True) as conn:
-                latest = self._receive_snapshot(conn, token, transfer_id)
-                if latest[1] != tx or latest[2] != envelope:
-                    raise CryptoException("Bản ghi tài liệu đã thay đổi; không trả bản rõ.")
-                record_audit(conn, stamp(self._clock()), actor.id, "receive_document", tx.id)
+                if self._receive_snapshot(conn, token, transfer_id, op) != snapshot:
+                    raise CryptoException("Tài liệu hoặc khóa đã thay đổi; không trả bản rõ.")
+                op.complete(conn)
             return doc
         finally:
-            # Drop references on every path. Python cannot guarantee secure erasure of immutable bytes.
+            # Python cannot guarantee secure erasure of immutable bytes.
             pair.private.wipe()
-            raw = doc = signature_bytes = cipher = None
+            doc = signature_bytes = None

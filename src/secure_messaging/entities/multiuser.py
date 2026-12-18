@@ -13,6 +13,10 @@ def stamp(value: datetime) -> str:
     return value.astimezone(UTC).isoformat(timespec="microseconds")
 
 
+def sent_stamp(value: datetime) -> str:
+    return value.astimezone(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
 Clock = Callable[[], datetime]
 
 
@@ -41,12 +45,18 @@ class KeyVersion:
     expires: str
     retired_at: str | None
     revoked: bool
+    revoked_at: str | None = None
 
     def valid_at(self, at: str) -> bool:
+        instant = datetime.fromisoformat(at)
+        start = datetime.fromisoformat(self.starts)
+        if at.endswith("Z") and len(at) == 24:
+            # QT7 timestamps are signed at millisecond precision.
+            start = start.replace(microsecond=start.microsecond // 1000 * 1000)
         return (
             not self.revoked
-            and self.starts <= at < self.expires
-            and (self.retired_at is None or at < self.retired_at)
+            and start <= instant < datetime.fromisoformat(self.expires)
+            and (self.retired_at is None or instant < datetime.fromisoformat(self.retired_at))
         )
 
 
@@ -62,6 +72,14 @@ class Transfer:
     signing_algorithm: str | None = None
     encryption_algorithm: str | None = None
     reason: str | None = None
+    signing_format_version: int | None = 1
+
+
+@dataclass(frozen=True)
+class InboxEntry:
+    id: str
+    sender: str
+    sent_at: str
 
 
 @dataclass(frozen=True)
@@ -77,3 +95,4 @@ class AuditEntry:
     action: str
     subject: str
     result: str
+    reason: str | None = None

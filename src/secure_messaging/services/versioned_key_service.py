@@ -1,5 +1,7 @@
 """Lifecycle rules for a user's current and historical asymmetric keys."""
 
+import hmac
+import re
 from datetime import datetime, timedelta
 from uuid import uuid4
 
@@ -8,9 +10,11 @@ from cryptography.hazmat.primitives import serialization
 from secure_messaging.entities.keys import KeyPair, VerificationKey
 from secure_messaging.entities.multiuser import KeyVersion, stamp, utc_now
 from secure_messaging.infrastructure.exceptions import CryptoException
-from secure_messaging.infrastructure.exchange_database import record_audit
 from secure_messaging.infrastructure.key_errors import KeyExpiredException, KeyRevokedException
+from secure_messaging.infrastructure.versioned_keys import IPrivateKeyReader
+from secure_messaging.services.access_service import Permission
 from secure_messaging.services.account_service import normalize_id
+from secure_messaging.services.exchange_audit import ExchangeAudit
 from secure_messaging.services.key_service import generate_key_pair
 
 _NEW = frozenset({"sign", "encrypt"})
@@ -20,14 +24,22 @@ _HISTORICAL = frozenset({"decrypt", "verify"})
 def _password(value, confirmation=None):
     if not isinstance(value, bytes) or not 1 <= len(value) <= 128:
         raise CryptoException("Cần mật khẩu bảo vệ khóa riêng (tối đa 128 byte).")
-    if confirmation is not None and value != confirmation:
+    if confirmation is not None and (
+        not isinstance(confirmation, bytes) or not hmac.compare_digest(value, confirmation)
+    ):
         raise CryptoException("Hai lần nhập mật khẩu bảo vệ khóa không khớp.")
     return value
 
 
 class VersionedKeyService:
-    def __init__(self, database, versions, access, clock=utc_now):
+    def __init__(
+        self, database, versions, access, clock=utc_now, *, audit=None, private_reader=None
+    ):
         self._db, self._versions, self._access, self._clock = database, versions, access, clock
+        self._private_reader: IPrivateKeyReader = (
+            versions if private_reader is None else private_reader
+        )
+        self._audit = audit or ExchangeAudit(database, access, clock)
 
     def generate(self, token, algorithm, password, confirmation, *, bits=None, days=365):
         return self._save(token, algorithm, password, confirmation, bits, days, replace=False)
@@ -36,42 +48,47 @@ class VersionedKeyService:
         return self._save(token, algorithm, password, confirmation, bits, days, replace=True)
 
     def _save(self, token, algorithm, password, confirmation, bits, days, *, replace):
-        if confirmation is None:
-            raise CryptoException("Cần xác nhận mật khẩu bảo vệ khóa.")
-        secret = _password(password, confirmation)
-        with self._db.transaction() as conn:
-            owner = self._access.require_permission(conn, token, "own_keys")
-            previous = self._versions.current(conn, owner.id)
-            if (previous is not None) != replace:
-                raise CryptoException(
-                    "Chọn tạo khóa lần đầu hoặc thay khóa tùy theo trạng thái hiện tại."
+        action = "replace_key" if replace else "create_key"
+        with self._audit.operation(token, action, "own_keys") as op:
+            with self._db.transaction() as conn:
+                owner = self._access.require_permission(conn, token, Permission.OWN_KEYS)
+                op.actor = op.subject = owner.id
+                latest = self._versions.find_latest(conn, owner.id)
+                if latest is None and replace:
+                    raise CryptoException("Chưa có phiên bản khóa. Hãy tạo cặp khóa đầu tiên.")
+                if latest is not None and not replace:
+                    raise CryptoException("Đã từng có khóa. Hãy dùng chức năng thay cặp khóa.")
+
+            if confirmation is None:
+                raise CryptoException("Cần xác nhận mật khẩu bảo vệ khóa.")
+            secret = _password(password, confirmation)
+            # Keep key generation outside the writer lock. Both grants and latest ID
+            # can change while the private key is being generated and encrypted.
+            pair = generate_key_pair(algorithm, bits, days)
+            try:
+                pem, der = pair.private.export_encrypted(secret), pair.public.export()
+            finally:
+                pair.private.wipe()
+
+            with self._db.transaction(write=True) as conn:
+                actor = self._access.require_permission(conn, token, Permission.OWN_KEYS)
+                if actor.id != owner.id:
+                    raise PermissionError("Chủ phiên đã thay đổi.")
+                now = self._clock()
+                version = KeyVersion(
+                    uuid4().hex,
+                    owner.id,
+                    algorithm,
+                    der,
+                    stamp(now),
+                    stamp(now + timedelta(days=days)),
+                    None,
+                    False,
                 )
-        # Reuse the original algorithm/size checks without writing to the legacy store.
-        pair = generate_key_pair(algorithm, bits, days)
-        try:
-            pem, der = pair.private.export_encrypted(secret), pair.public.export()
-        finally:
-            pair.private.wipe()
-        with self._db.transaction(write=True) as conn:
-            self._access.require_permission(conn, token, "own_keys")
-            actual = self._versions.current(conn, owner.id)
-            if (actual.id if actual else None) != (previous.id if previous else None):
-                raise CryptoException("Khóa hiện hành vừa thay đổi. Hãy thử lại.")
-            now = self._clock()
-            version = KeyVersion(
-                uuid4().hex,
-                owner.id,
-                algorithm,
-                der,
-                stamp(now),
-                stamp(now + timedelta(days=days)),
-                None,
-                False,
-            )
-            self._versions.activate(conn, version, pem, replace=replace)
-            record_audit(
-                conn, stamp(now), owner.id, "replace_key" if replace else "create_key", version.id
-            )
+                self._versions.save(
+                    conn, version, pem, expected_latest_id=latest.id if latest else None
+                )
+                self._audit.append(conn, owner.id, action, version.id)
         return version
 
     def get_public_key(self, conn, owner, key_id=None, *, purpose, sent_at=None):
@@ -79,14 +96,14 @@ class VersionedKeyService:
 
     def resolve(self, conn, owner, key_id, *, purpose, sent_at=None):
         if purpose in _NEW:
-            key = self._versions.current(conn, owner)
+            key = self._versions.find_latest(conn, owner)
             if key is None or (key_id is not None and key.id != key_id):
                 raise CryptoException("Không tìm thấy đúng khóa hiện hành.")
             at = stamp(self._clock())
         elif purpose in _HISTORICAL:
             if not key_id or not sent_at:
                 raise CryptoException("Thiếu mã khóa hoặc thời điểm của tài liệu.")
-            key = self._versions.get(conn, owner, key_id)
+            key = self._versions.find(conn, owner, key_id)
             if key is None:
                 raise CryptoException("Không tìm thấy đúng phiên bản khóa lịch sử.")
             at = sent_at
@@ -102,7 +119,7 @@ class VersionedKeyService:
         if purpose not in {"sign", "decrypt"}:
             raise ValueError("Unsupported private-key operation")
         version = self.resolve(conn, account.id, key_id, purpose=purpose, sent_at=sent_at)
-        return version, self._versions.encrypted_private(conn, account.id, version.id)
+        return version, self._private_reader.read_private(conn, account.id, version.id)
 
     @staticmethod
     def unlock(version, pem, password):
@@ -125,14 +142,41 @@ class VersionedKeyService:
             raise CryptoException("Thuật toán khóa công khai không khớp phiên bản.")
         return public
 
+    def lookup_public(self, token, owner):
+        with self._audit.operation(token, "lookup_public_key", "key") as op:
+            op.subject = normalize_id(owner)
+            with self._db.transaction(write=True) as conn:
+                actor = self._access.require_permission(conn, token, Permission.DOCUMENT_SEND)
+                key = self.get_public_key(conn, op.subject, purpose="encrypt")
+                self._audit.append(conn, actor.id, "lookup_public_key", op.subject)
+                return key
+
+    def list_for_revocation(self, token, owner):
+        with self._audit.operation(token, "list_keys_for_revocation", "keys") as op:
+            op.subject = normalize_id(owner)
+            with self._db.transaction(write=True) as conn:
+                actor = self._access.require_permission(conn, token, Permission.KEY_REVOKE)
+                versions = self._versions.list_versions(conn, op.subject)
+                self._audit.append(conn, actor.id, "list_keys_for_revocation", op.subject)
+                return versions
+
     def list_own(self, token):
-        with self._db.transaction() as conn:
-            actor = self._access.require_permission(conn, token, "own_keys")
-            return self._versions.list_versions(conn, actor.id)
+        with (
+            self._audit.operation(token, "list_own_keys", "own_keys"),
+            self._db.transaction(write=True) as conn,
+        ):
+            actor = self._access.require_permission(conn, token, Permission.OWN_KEYS)
+            versions = self._versions.list_versions(conn, actor.id)
+            self._audit.append(conn, actor.id, "list_own_keys", actor.id)
+            return versions
 
     def revoke(self, token, owner, key_id):
-        owner = normalize_id(owner)
-        with self._db.transaction(write=True) as conn:
-            actor = self._access.require_permission(conn, token, "revoke_key")
-            self._versions.revoke(conn, owner, key_id)
-            record_audit(conn, stamp(self._clock()), actor.id, "revoke_key", key_id)
+        with self._audit.operation(token, "revoke_key", "key") as op:
+            owner = normalize_id(owner)
+            if not isinstance(key_id, str) or not re.fullmatch(r"[0-9a-f]{32}", key_id):
+                raise CryptoException("Mã phiên bản khóa không hợp lệ.")
+            op.subject = f"{owner}:{key_id}"
+            with self._db.transaction(write=True) as conn:
+                actor = self._access.require_permission(conn, token, Permission.KEY_REVOKE)
+                self._versions.revoke(conn, owner, key_id, revoked_at=stamp(self._clock()))
+                self._audit.append(conn, actor.id, "revoke_key", op.subject)

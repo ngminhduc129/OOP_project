@@ -15,6 +15,9 @@ class IAccountRepository(Protocol):
 
 
 class SqliteAccountRepository:
+    def is_empty(self, conn):
+        return conn.execute("SELECT 1 FROM account LIMIT 1").fetchone() is None
+
     def get(self, conn, account_id):
         return conn.execute("SELECT * FROM account WHERE id=?", (account_id,)).fetchone()
 
@@ -57,10 +60,16 @@ class SqliteAccountRepository:
         assignments = ",".join(f"{key}=?" for key in fields)
         conn.execute(f"UPDATE account SET {assignments} WHERE id=?", (*fields.values(), account_id))
 
+    def active_ids(self, conn):
+        return [row[0] for row in conn.execute("SELECT id FROM account WHERE active=1 ORDER BY id")]
+
     def list_accounts(self, conn):
         rows = conn.execute("SELECT id,name,active FROM account ORDER BY id").fetchall()
         return [self.account(conn, row) for row in rows]
 
-    def count_active_admins(self, conn):
-        return conn.execute("""SELECT count(*) FROM account a JOIN account_role r ON r.account_id=a.id
-                               WHERE r.role='admin' AND a.active=1""").fetchone()[0]
+    def active_roles(self, conn):
+        rows = conn.execute(
+            """SELECT DISTINCT r.role FROM account_role r
+               JOIN account a ON a.id = r.account_id WHERE a.active = 1"""
+        )
+        return frozenset(row[0] for row in rows)

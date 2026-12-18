@@ -24,7 +24,7 @@ CREATE TABLE IF NOT EXISTS key_version (
  id TEXT PRIMARY KEY, owner TEXT NOT NULL REFERENCES account(id), algorithm TEXT NOT NULL,
  public_der BLOB NOT NULL, encrypted_pem BLOB NOT NULL,
  starts TEXT NOT NULL, expires TEXT NOT NULL, retired_at TEXT,
- revoked INTEGER NOT NULL DEFAULT 0 CHECK(revoked IN (0,1)), CHECK(starts < expires)
+ revoked_at TEXT, revoked INTEGER NOT NULL DEFAULT 0 CHECK(revoked IN (0,1)), CHECK(starts < expires)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS one_current_key ON key_version(owner) WHERE retired_at IS NULL;
 CREATE TABLE IF NOT EXISTS transfer (
@@ -33,33 +33,32 @@ CREATE TABLE IF NOT EXISTS transfer (
  signing_key_id TEXT REFERENCES key_version(id),
  recipient_key_id TEXT REFERENCES key_version(id),
  signing_algorithm TEXT, encryption_algorithm TEXT, reason TEXT, envelope BLOB,
+ signing_format_version INTEGER DEFAULT 1,
  CHECK ((status='SENT' AND signing_key_id IS NOT NULL AND recipient_key_id IS NOT NULL
         AND signing_algorithm IS NOT NULL AND encryption_algorithm IS NOT NULL
-        AND reason IS NULL AND envelope IS NOT NULL)
+        AND signing_format_version IS NOT NULL AND reason IS NULL AND envelope IS NOT NULL)
     OR (status='FAILED' AND reason IS NOT NULL AND envelope IS NULL))
 );
 CREATE INDEX IF NOT EXISTS transfer_inbox ON transfer(recipient,status,sent_at);
 CREATE INDEX IF NOT EXISTS transfer_history ON transfer(sender,sent_at);
 CREATE TABLE IF NOT EXISTS exchange_audit (
  seq INTEGER PRIMARY KEY, at TEXT NOT NULL, actor TEXT NOT NULL,
- action TEXT NOT NULL, subject TEXT NOT NULL, result TEXT NOT NULL
+ action TEXT NOT NULL, subject TEXT NOT NULL, result TEXT NOT NULL, reason TEXT
 );
 """
 
 
-class ExchangeDatabase:
+class SqliteUnitOfWork:
+    """Every invocation owns its connection until commit or rollback."""
+
     def __init__(self, path):
         self.path = Path(path)
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        with self.transaction(write=True) as conn:
-            # executescript commits an existing transaction; this is schema setup only.
-            conn.executescript("BEGIN IMMEDIATE;\n" + _SCHEMA + "\nCOMMIT;")
 
     @contextmanager
     def transaction(self, *, write=False):
         conn = None
         try:
-            conn = sqlite3.connect(self.path, timeout=10)
+            conn = sqlite3.connect(self.path, timeout=10, isolation_level=None)
             conn.row_factory = sqlite3.Row
             conn.execute("PRAGMA foreign_keys=ON")
             conn.execute("BEGIN IMMEDIATE" if write else "BEGIN")
@@ -78,8 +77,39 @@ class ExchangeDatabase:
                 conn.close()
 
 
+class ExchangeDatabase(SqliteUnitOfWork):
+    def __init__(self, path):
+        super().__init__(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with self.transaction(write=True) as conn:
+            # executescript would implicitly commit, separating checks from ALTER.
+            for statement in _SCHEMA.split(";"):
+                if statement.strip():
+                    conn.execute(statement)
+            if "reason" not in {
+                r["name"] for r in conn.execute("PRAGMA table_info(exchange_audit)")
+            }:
+                conn.execute("ALTER TABLE exchange_audit ADD COLUMN reason TEXT")
+            if "revoked_at" not in {
+                r["name"] for r in conn.execute("PRAGMA table_info(key_version)")
+            }:
+                conn.execute("ALTER TABLE key_version ADD COLUMN revoked_at TEXT")
+            if "signing_format_version" not in {
+                r["name"] for r in conn.execute("PRAGMA table_info(transfer)")
+            }:
+                conn.execute(
+                    "ALTER TABLE transfer ADD COLUMN signing_format_version INTEGER DEFAULT 1"
+                )
+
+
 def record_audit(conn, at, actor, action, subject, result="ok"):
+    reason = {
+        "ok": None,
+        "denied": "permission_or_session_denied",
+        "invalid": "invalid_signature",
+        "error": "operation_failed",
+    }.get(result, result)
     conn.execute(
-        "INSERT INTO exchange_audit(at,actor,action,subject,result) VALUES (?,?,?,?,?)",
-        (at, actor, action, subject, result),
+        "INSERT INTO exchange_audit(at,actor,action,subject,result,reason) VALUES (?,?,?,?,?,?)",
+        (at, actor, action, subject, result, reason),
     )

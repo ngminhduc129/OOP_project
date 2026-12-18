@@ -9,6 +9,7 @@ from secure_messaging.services.exchange import Exchange
 def test_console_two_accounts_send_and_receive(monkeypatch, tmp_path, capsys):
     db = tmp_path / "session.sqlite3"
     setup = Exchange(db)
+    setup.accounts.bootstrap_admin("admin", "Admin", "test-signin-secret")
     for person in ("alice", "bobby"):
         setup.accounts.register(person, person, "test-signin-secret")
         token = setup.accounts.login(person, "test-signin-secret").token

@@ -7,6 +7,10 @@ from secure_messaging.infrastructure.exceptions import CryptoException
 from secure_messaging.services.access_service import ROLES
 
 _REASONS = {
+    "Key revoked": "Khóa đã bị thu hồi. Hãy thay khóa trước khi gửi lại.",
+    "Key expired": "Khóa đã hết hạn. Hãy thay khóa trước khi gửi lại.",
+    "denied": "Phiên hoặc quyền gửi không còn hiệu lực.",
+    "invalid_profile": "Cấu hình ký không phù hợp với khóa.",
     "invalid_recipient": "Người nhận không hợp lệ, bị khóa hoặc không có khóa hiện hành.",
     "signing_key": "Người gửi chưa có khóa ký hiện hành hợp lệ.",
     "invalid_document": "Tài liệu không hợp lệ hoặc quá 8 MiB.",
@@ -44,6 +48,11 @@ class ExchangeConsole:
         while True:
             try:
                 if self._session is None:
+                    if self._exchange.accounts.needs_bootstrap():
+                        if input("1 Tạo quản trị viên đầu tiên | 0 Thoát: ").strip() != "1":
+                            return
+                        self.bootstrap_admin()
+                        continue
                     selection = input("\n1 Đăng ký | 2 Đăng nhập | 0 Thoát: ").strip()
                     if selection == "0":
                         return
@@ -162,15 +171,26 @@ class ExchangeConsole:
             name = source.name
         else:
             name, data = "van-ban.txt", input("Văn bản: ").encode("utf-8")
-        tx = self._exchange.documents.send(self.token, recipient, name, data, _secret())
+        profile = "SHA256"
+        signing_key = self._exchange.keys.list_own(self.token)
+        if any(key.algorithm == "RSA" and not key.retired_at for key in signing_key):
+            profile = (
+                input("RSA-PSS · SHA256 (mặc định), SHA384 hoặc SHA512: ").strip().upper()
+                or profile
+            )
+        tx = self._exchange.documents.send(
+            self.token, recipient, name, data, _secret(), hash_algorithm=profile.replace("-", "")
+        )
         self._show([tx])
 
     def _receive(self):
         docs = self._exchange.documents
         rows = docs.list_inbox(self.token)
-        self._show(rows)
         if not rows:
+            print("Hộp thư trống.")
             return
+        for row in rows:
+            print(f"{row.id} | {row.sender} | {row.sent_at}")
         transfer_id = input("Mã giao dịch để mở (trống để quay lại): ").strip()
         if not transfer_id:
             return

@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from cryptography.hazmat.primitives import serialization
 
-from secure_messaging.entities.multiuser import stamp
+from secure_messaging.entities.multiuser import InboxEntry, stamp
 from secure_messaging.infrastructure.exceptions import CryptoException
 from secure_messaging.infrastructure.key_errors import KeyExpiredException, KeyRevokedException
 from secure_messaging.services.exchange import Exchange
@@ -33,7 +33,9 @@ class Clock:
 @pytest.fixture
 def portal(tmp_path):
     clock = Clock()
-    return Exchange(tmp_path / "isolated.sqlite3", clock=clock), clock
+    exchange = Exchange(tmp_path / "isolated.sqlite3", clock=clock)
+    exchange.accounts.bootstrap_admin("admin", "Admin", LOGIN)
+    return exchange, clock
 
 
 def signup(exchange, account_id):
@@ -42,7 +44,6 @@ def signup(exchange, account_id):
 
 
 def admin(exchange):
-    exchange.accounts.bootstrap_admin("admin", "Admin", LOGIN)
     return exchange.accounts.login("admin", LOGIN).token
 
 
@@ -70,8 +71,8 @@ def test_tc37_register_unique_login_and_no_plain_password(portal):
         x.accounts.login("alice", "not-the-password")
     assert x.accounts.validate_session(alice).id == "alice"
     with x.database.transaction() as conn:
-        assert conn.execute("SELECT count(*) FROM account").fetchone()[0] == 1
-        encoded = conn.execute("SELECT password_hash FROM account").fetchone()[0]
+        assert conn.execute("SELECT count(*) FROM account WHERE id='alice'").fetchone()[0] == 1
+        encoded = conn.execute("SELECT password_hash FROM account WHERE id='alice'").fetchone()[0]
         assert len(encoded.split(":")[0]) == 32 and LOGIN not in encoded
         digest = conn.execute("SELECT token_hash FROM session").fetchone()[0]
         assert len(digest) == 64 and digest != alice
@@ -188,7 +189,8 @@ def test_tc43_send_creates_one_encrypted_delivery_without_recipient_private_key(
         patch.setattr(x.keys._versions, "encrypted_private", sender_only)
         tx = send(x, a, body=b"verifiable plaintext")
     assert tx.status == "SENT" and (tx.signing_key_id, tx.recipient_key_id) == (ak.id, bk.id)
-    assert x.documents.list_inbox(b) == x.documents.list_sent(a) == [tx]
+    assert x.documents.list_inbox(b) == [InboxEntry(tx.id, tx.sender, tx.sent_at)]
+    assert x.documents.list_sent(a) == [tx]
     with x.database.transaction() as conn:
         assert (
             b"verifiable plaintext"
@@ -287,7 +289,7 @@ def test_tc48_owner_isolation_even_for_admin_and_before_decryption(portal, monke
     assert x.documents.list_sent(c) == []
     assert x.documents.list_sent(root) == []
     assert x.documents.list_sent(b) == []
-    assert x.documents.list_inbox(b) == [tx]
+    assert x.documents.list_inbox(b) == [InboxEntry(tx.id, tx.sender, tx.sent_at)]
 
 
 @pytest.mark.parametrize("revoked_owner", ["alice", "bobby"])
@@ -345,7 +347,11 @@ def test_tc52_role_change_invalidates_existing_sessions(portal):
     with pytest.raises(PermissionError):
         x.audit.read_all(a)
     a = x.accounts.login("alice", LOGIN).token
-    assert any(event.action == "view_audit" for event in x.audit.read_all(a))
+    x.audit.read_all(a)
+    assert any(
+        (event.actor, event.action, event.result) == ("alice", "view_audit", "ok")
+        for event in x.audit.read_all(a)
+    )
     x.accounts.assign_roles(root, "alice", [])
     with pytest.raises(PermissionError):
         x.accounts.validate_session(a)
@@ -374,23 +380,32 @@ def test_tc53_recipient_key_changes_between_encryption_and_delivery(portal, monk
     assert x.documents.list_sent(a) == [successful, failed]
 
 
-def test_tc54_complete_metadata_and_reject_envelope_without_key_id(portal, monkeypatch):
+@pytest.mark.parametrize("required_field", ["signing_key_id", "signing_format_version"])
+def test_tc54_complete_metadata_and_reject_missing_fields(portal, monkeypatch, required_field):
     x, _ = portal
     a, b, ak, bk = pair(x)
     first = send(x, a)
     record = x.documents._documents.commit_outcome
 
-    def without_required_id(conn, transfer, envelope=None):
+    def missing_field(conn, transfer, envelope=None):
         if transfer.status == "SENT":
-            transfer = replace(transfer, signing_key_id=None)
+            transfer = replace(transfer, **{required_field: None})
         return record(conn, transfer, envelope)
 
-    monkeypatch.setattr(x.documents._documents, "commit_outcome", without_required_id)
+    monkeypatch.setattr(x.documents._documents, "commit_outcome", missing_field)
     failed = send(x, a)
     assert first.id != failed.id and first.sender == "alice" and first.recipient == "bobby"
     assert first.sent_at and first.signing_key_id == ak.id and first.recipient_key_id == bk.id
     assert first.encryption_algorithm and first.signing_algorithm
-    assert failed.status == "FAILED" and x.documents.list_inbox(b) == [first]
+    assert first.signing_format_version == 2
+    assert failed.status == "FAILED" and failed.reason == "delivery_recheck_or_write_failed"
+    assert failed.signing_key_id is None and failed.recipient_key_id is None
+    assert failed.signing_algorithm is None and failed.encryption_algorithm is None
+    assert failed.signing_format_version is None
+    with x.database.transaction() as conn:
+        row = conn.execute("SELECT envelope FROM transfer WHERE id=?", (failed.id,)).fetchone()
+        assert row["envelope"] is None
+    assert x.documents.list_inbox(b) == [InboxEntry(first.id, first.sender, first.sent_at)]
     assert {first, failed} == set(x.documents.list_sent(a))
 
 
@@ -418,11 +433,13 @@ def test_tc56_mixed_rsa_ecc_and_algorithm_mismatch(portal):
     a, b, *_ = pair(x, alice_algorithm="RSA", bob_algorithm="ECC")
     ab = send(x, a)
     ba = send(x, b, "alice")
-    assert (ab.signing_algorithm, ab.encryption_algorithm) == ("RSA-PSS", "ECC")
-    assert (ba.signing_algorithm, ba.encryption_algorithm) == ("ECDSA", "RSA")
+    assert (ab.signing_algorithm, ab.encryption_algorithm) == ("RSA-PSS-SHA256", "ECC")
+    assert (ba.signing_algorithm, ba.encryption_algorithm) == ("ECDSA-P256-SHA256", "RSA")
     assert x.documents.receive(b, ab.id, KEY).content == x.documents.receive(a, ba.id, KEY).content
     with x.database.transaction(write=True) as conn:
-        conn.execute("UPDATE transfer SET signing_algorithm=? WHERE id=?", ("ECDSA", ab.id))
+        conn.execute(
+            "UPDATE transfer SET signing_algorithm=? WHERE id=?", ("ECDSA-P256-SHA256", ab.id)
+        )
     with pytest.raises(CryptoException, match="không khớp"):
         x.documents.receive(b, ab.id, KEY)
 
@@ -445,14 +462,29 @@ def test_sender_session_invalidated_during_send_is_not_delivered(portal, monkeyp
         x.documents.list_sent(a)
 
 
-def test_signed_payload_binds_transfer_identity(portal):
+def test_signed_payload_binds_transfer_identity(portal, monkeypatch):
     x, _ = portal
     a, b, *_ = pair(x)
+    # Replay just the first signature inside a correctly routed second envelope.
+    # V2 also rejects swapping whole envelopes before it reaches verification.
+    sign = SecureMessenger.sign
+    signatures = []
+
+    def replay(*args, **kwargs):
+        if not signatures:
+            signatures.append(sign(*args, **kwargs))
+        return signatures[0]
+
+    monkeypatch.setattr(SecureMessenger, "sign", replay)
     first, second = send(x, a), send(x, a)
+    assert first.id != second.id and first.sent_at == second.sent_at
+    assert x.documents.receive(b, first.id, KEY).content == b"noi dung"
+    with pytest.raises(CryptoException, match="Chữ ký không hợp lệ"):
+        x.documents.receive(b, second.id, KEY)
     with x.database.transaction(write=True) as conn:
         conn.execute(
             "UPDATE transfer SET envelope=(SELECT envelope FROM transfer WHERE id=?) WHERE id=?",
             (first.id, second.id),
         )
-    with pytest.raises(CryptoException, match="Chữ ký không hợp lệ"):
+    with pytest.raises(CryptoException, match="Gói tài liệu không đúng định dạng"):
         x.documents.receive(b, second.id, KEY)
