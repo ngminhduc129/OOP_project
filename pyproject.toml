@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cryptolab-ph2"
+version = "0.1.0"
+requires-python = ">=3.11"
+dependencies = ["cryptography>=43"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff>=0.9"]
+package = ["pyinstaller>=6"]
+
+[project.scripts]
+cryptolab = "secure_messaging.__main__:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+"secure_messaging.ui" = ["assets/*.png", "assets/*.ico"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100

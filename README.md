@@ -1,229 +1,79 @@
-# SecureMessagingSystem
+# CryptoLab
 
-Hệ thống bảo mật dữ liệu và chữ ký số chạy trên console, viết bằng Python theo hướng lập trình hướng đối tượng. Hệ thống hỗ trợ mã hóa/giải mã bằng **AES-GCM, RSA-OAEP, ECC-ECIES**, ký và xác minh chữ ký bằng **RSA-PSS, ECDSA**, quản lý cặp khóa, thu hồi khóa và ghi nhật ký hoạt động.
+Ứng dụng Python chạy **cục bộ trên một máy**, có nhiều tài khoản dùng chung một cơ sở dữ liệu SQLite. Mỗi lần gửi có một người gửi và một người nhận. Người gửi ký bằng khóa riêng của mình, rồi mã hóa gói bằng khóa công khai người nhận. Hộp thư chỉ lưu gói đã mã hóa; người nhận không xem được bản rõ trước khi xác minh chữ ký.
 
-> Đây là bài tập lớn môn Lập trình hướng đối tượng. Mã nguồn phục vụ học tập, chưa qua kiểm định bảo mật, **không dùng để bảo vệ dữ liệu thật**.
+Đây là bài tập OOP, chưa thẩm định bảo mật. Không dùng dữ liệu hoặc khóa thật. Tài khoản ứng dụng không thay thế việc kiểm soát quyền truy cập file SQLite ở cấp hệ điều hành. Không có máy chủ, phê duyệt nhiều cấp hoặc đồng bộ qua mạng.
 
-## Thành viên
+## CryptoLab Desktop trên Windows
 
-| Thành viên | Phân hệ | Phụ trách chính |
-|---|---|---|
-| Minh Đức | 1 – Mật mã | AES, RSA, ECC, số học số lớn, đường cong elliptic, `CipherFactory` |
-| Quang Chiến | 2 – Khóa, chữ ký, ứng dụng | Khóa, ký số, kho khóa, `SecureMessenger`, nhật ký, giao diện, đóng gói |
+Nhấp đúp `dist/CryptoLab-Desktop.exe` hoặc mở `CryptoLab.pyw` bằng Python có Tkinter và thư viện bên dưới. Chạy từ mã nguồn với `python -m secure_messaging --desktop`. Dùng `--demo` để vào thẳng ba cửa sổ.
 
-## Chức năng
+- **Demo nhanh** mở Alice (RSA), Bob (ECC) và Admin. Nhập văn bản hoặc chọn tệp ở Alice, bấm **Gửi tài liệu**, chọn dòng trong hộp thư Bob và bấm **Mở tài liệu**. Admin xem nhật ký hoặc vào **Khóa hệ thống** để thu hồi đúng phiên bản. Khi cửa sổ hẹp, bấm **☰ Menu** để mở thanh điều hướng. Chọn một mục, bấm ra ngoài hoặc nhấn Esc để đóng.
+- Mỗi lần demo tạo cơ sở dữ liệu tạm và mật khẩu ngẫu nhiên trong bộ nhớ. Đóng hết ba cửa sổ để kết thúc phiên và dọn dữ liệu mẫu. Tệp bạn chủ động lưu ra ngoài vẫn còn.
+- **Đăng nhập / Đăng ký** dùng chung `data/exchange.sqlite3` với console khi chạy từ dự án. Khi kho trống, tạo quản trị viên đầu tiên trên màn hình cài đặt hoặc chạy `CryptoLab.cmd --init-admin`. Sau đó mới mở đăng ký người dùng. Tài khoản thật phải tự đặt mật khẩu bảo vệ khóa. Khi di chuyển riêng bản EXE, dữ liệu nằm cạnh EXE trong thư mục `data`.
+- **Khóa cá nhân** cho phép tạo, thay khóa và theo dõi từng phiên bản. **Khóa công khai** tra cứu theo mã tài khoản, sao chép Base64 và chuyển sang mã hóa hoặc xác minh. Để mở tài liệu đã nhận trước khi thay khóa, dùng mật khẩu của phiên bản khóa tương ứng.
 
-| UC | Tên | Tác nhân | Hàm điều khiển |
-|---|---|---|---|
-| UC1 | Mã hóa dữ liệu | Người dùng | `ConsoleMenu.handle_encrypt` |
-| UC2 | Nhận dữ liệu và giải mã | Người dùng | `SecureMessenger.receive` |
-| UC3 | Sinh cặp khóa công khai và khóa riêng tư | Người dùng | `KeyService.generate` |
-| UC4 | Lưu và tải cặp khóa từ kho lưu trữ | Người dùng | `KeyService.get`, `IKeyRepository.save/load` |
-| UC5 | Ký số tài liệu | Người dùng | `ConsoleMenu.handle_sign` |
-| UC6 | Xác minh chữ ký số | Người dùng | `ConsoleMenu.handle_verify` |
-| UC7 | Thu hồi khóa | Quản trị viên | `ConsoleMenu.revoke_key` |
-| UC8 | Xem nhật ký hoạt động hệ thống | Quản trị viên | `ConsoleMenu.view_log` |
+- **Tổng quan** hiển thị trạng thái khóa, số tài liệu và năm giao dịch gần nhất. Tài khoản thật có mục **Đổi mật khẩu** riêng. Các mục quản trị hiển thị theo quyền của phiên.
 
-AES, RSA, ECC (mã hóa) và RSA-PSS, ECDSA (ký) là lựa chọn thuật toán trong luồng của từng use case, không phải use case riêng. Quản trị viên kế thừa mọi quyền của Người dùng. Đặc tả đầy đủ nằm trong báo cáo, mục 1.
+### Công cụ mật mã
 
-## Yêu cầu
+Các thao tác dưới đây ghi nhật ký riêng, không tạo giao dịch trong hộp thư. Chọn văn bản hoặc tệp tối đa 8 MiB.
 
-- Python 3.11 trở lên
-- Git
+- **Mã hóa → Giải mã** dùng gói JSON CryptoLab phiên bản 1. AES-GCM (128, 192 hoặc 256 bit) và ChaCha20-Poly1305 (256 bit) dùng khóa hex tự nhập hoặc tạo ngẫu nhiên. Lưu khóa riêng với gói mã trước khi rời trang. Khóa đã chép có thể còn trong bộ nhớ tạm của hệ điều hành.
+- Với RSA hybrid hoặc ECC (ECIES), chọn chủ khóa công khai có thuật toán tương ứng. Chỉ tài khoản nhận dùng được khóa riêng để mở gói. Bản mã độc lập không xác thực danh tính người gửi. Dùng **Gửi tài liệu** khi cần cả chữ ký lẫn mã hóa.
+- **Ký số → Xác minh chữ ký** dùng RSA-PSS hoặc ECDSA theo khóa hiện hành. Giữ tệp gốc và chữ ký JSON. Chọn **Chuyển sang xác minh**, kiểm tra lần đầu, sửa một ký tự rồi kiểm tra lại. Mặc định hệ thống kiểm tra phiên bản khóa đã đăng ký và từ chối khóa bị thu hồi. Dán khóa thủ công chỉ kiểm tra sự khớp với khóa đó. Thời điểm trong gói do bên tạo khai báo, không có dịch vụ chứng thực thời gian.
+- Khung xem trước giới hạn 8.192 ký tự. **Lưu tệp** lấy toàn bộ dữ liệu và cần một tên tệp mới.
 
-## Cài đặt
+## Chạy
 
-```bash
-git clone <URL-repository>
-cd SecureMessagingSystem
+Cần Python 3.11+ với trình điều khiển SQLite và `cryptography`. Trong thư mục repo:
 
+```powershell
 python -m venv .venv
-# Windows:      .venv\Scripts\activate
-# Linux/macOS:  source .venv/bin/activate
-
-pip install -e ".[dev]"
+.\.venv\Scripts\python -m pip install -e ".[dev]"
+.\.venv\Scripts\python -m secure_messaging --init-admin
+.\.venv\Scripts\python -m secure_messaging
 ```
 
-## Chạy chương trình
+- Chỉ dùng `--init-admin` trên **CSDL trống**. Nếu đã tạo quản trị viên từ Desktop, bỏ qua lệnh này. Không có mật khẩu mặc định.
+- Trên Windows, sau khi cài thư viện, có thể mở `CryptoLab.cmd`. Nếu Python không nằm trên PATH, chạy bằng đường dẫn trong lệnh trên.
+- Dùng `--db data/demo.sqlite3` cho một CSDL thử riêng; dùng **cùng đường dẫn** giữa khởi tạo và chạy. Mặc định ứng dụng dùng `data/exchange.sqlite3` tương đối với thư mục hiện hành.
+- Bản Tkinter cũ còn ở `--legacy-demo`, chỉ dùng để minh họa thao tác mật mã đời trước. Alice/Bob/Admin ở đó là danh tính mô phỏng và không chia sẻ CSDL với menu nhiều tài khoản.
 
-```bash
-python -m secure_messaging
+## Demo nhiều tài khoản
+
+1. Đăng ký Alice và Bob, đăng nhập từng tài khoản và tạo cặp khóa. Chọn RSA cho Alice và ECC P-256 cho Bob. Mật khẩu đăng nhập độc lập với mật khẩu bảo vệ khóa riêng.
+2. Alice gửi văn bản hoặc tệp cho Bob; lưu mã giao dịch từ lịch sử gửi. Bob mở hộp thư và dùng mật khẩu bảo vệ phiên bản khóa nhận. Chỉ xem/lưu được nội dung khi giải mã và xác minh đều qua.
+3. Đăng nhập tài khoản thứ ba: không có gói của Bob. Sau khi Bob thay khóa, Bob dùng mật khẩu của phiên bản cũ để mở gói cũ. Nếu khóa đó bị thu hồi, gói cũ không mở được.
+4. Quản trị viên thử tách sửa thông tin/trạng thái với gán vai trò. Khóa tài khoản hoặc đổi vai trò làm mất hiệu lực phiên cũ. Quyền quản trị không cho đọc hộp thư người khác.
+
+Các vai trò khai báo sẵn là `user`, `admin`, `auditor`, `key_officer`, `account_manager`, `role_manager`; hệ thống cộng quyền từ các vai trò được gán. Vai trò hạn chế không được tự cấp quyền vượt phạm vi. Mỗi phiên tối đa 8 giờ. Tệp demo tối đa 8 MiB; không ghi đè tệp khi lưu bản đã xác minh.
+
+## Tài liệu v2 và nâng cấp SQLite
+
+- Gửi mới dùng v2. Với RSA-PSS, chọn SHA-256 (mặc định), SHA-384 hoặc SHA-512. Với ECDSA P-256, ứng dụng dùng SHA-256. Thuật toán mã hóa theo khóa của người nhận.
+- Khi mở kho cũ, ứng dụng thêm cột phiên bản chữ ký, thời điểm thu hồi và lý do ghi nhật ký trong một giao dịch. Gói đã gửi trước nâng cấp được kiểm tra bằng định dạng v1 gốc. Nên sao lưu tệp SQLite khi đã đóng ứng dụng trước khi nâng cấp. Cơ sở dữ liệu cũ có tài khoản nhưng thiếu người có quyền gán vai trò cần xử lý riêng. Ứng dụng không tự nâng quyền cho tài khoản bất kỳ.
+- Sau khi khóa hết hạn hoặc bị thu hồi, dùng **Thay cặp khóa**. Khóa đã thay hoặc hết hạn chỉ mở được gói gửi khi khóa còn hiệu lực. Khóa đã thu hồi bị chặn cả với tài liệu cũ. Đổi mật khẩu đăng nhập hủy mọi phiên, giữ nguyên mật khẩu khóa.
+- Hệ thống giữ tối thiểu một tài khoản hoạt động có quyền gán vai trò. Nhật ký ghi thao tác bị từ chối và ghi riêng các bước mật mã. Nếu lưu nhật ký thất bại, giao dịch bị hoàn tác. Chỉ trả danh sách hoặc tài liệu đã xác minh sau khi ghi thành công.
+
+## Kiểm thử và đóng gói
+
+```powershell
+.\.venv\Scripts\python -m pytest -q tests
+.\.venv\Scripts\python -m pytest -q tests/exchange
+.\.venv\Scripts\python -m pip install -e ".[package]"
+.\.venv\Scripts\python -m PyInstaller --noconfirm --onefile --console --name CryptoLab --paths src --add-data "src/secure_messaging/ui/assets:secure_messaging/ui/assets" tools/cryptolab_entry.py
+.\dist\CryptoLab.exe --help
+.\.venv\Scripts\python -m PyInstaller --noconfirm --onefile --windowed --name CryptoLab-Desktop --paths src --icon src/secure_messaging/ui/assets/cryptolab.ico --add-data "src/secure_messaging/ui/assets:secure_messaging/ui/assets" CryptoLab.pyw
 ```
 
-Khóa được lưu trong `data/keys/` và nhật ký trong `data/logs/`, cả hai nằm cạnh chương trình (đường dẫn tương đối, chạy được trên máy khác). Hai thư mục này đã nằm trong `.gitignore`, **không commit khóa lên Git**.
+Copy `CryptoLab.exe` ra máy Windows tương thích rồi chạy trên CSDL rỗng. Không kèm thư mục `data` đang dùng. Build ở Windows không chứng minh bản Linux/macOS chạy được.
 
-## Chạy kiểm thử
+## Kiến trúc và tài liệu
 
-```bash
-pytest                 # toàn bộ test
-pytest tests/crypto    # chỉ phần mật mã
-pytest tests/signing   # chỉ phần chữ ký
-```
+- Tài khoản/khóa: `AccountService`, `AccessService`, `VersionedKeyService`, bộ kho SQLite.
+- Trao đổi: `DocumentService` dùng `CryptoContextFactory` tạo `SecureMessenger` riêng từng lượt và `CipherFactory` tạo thuật toán mã hóa. RSA-OAEP bọc khóa AES-256; ECIES dùng ECDH + HKDF rồi AES-GCM. Chữ ký RSA-PSS/ECDSA ký cả nội dung và thông tin giao dịch, băm đúng một lần theo cấu hình của giao dịch. ChaCha20-Poly1305 là phần kỹ thuật nền độc lập, không thay AES-GCM của gói gửi theo Sheet.
+- Quản trị: kiểm phiên, quyền theo vai trò, thu hồi đúng phiên bản; nhật ký chỉ có metadata. Khóa riêng lưu bằng PKCS#8 mã hóa; bỏ tham chiếu sau dùng, không khẳng định Python xóa sạch mọi bản sao trong bộ nhớ.
+- [Hợp đồng và quy ước tích hợp](docs/report/t04_contracts_multiuser.md) · [UML code thực tế](docs/uml/multiuser_classes.mmd) · [SD gửi/mở](docs/uml/multiuser_sequences.mmd).
 
-Bộ test gồm 25 test case (TC01–TC25), chia theo lớp được kiểm tra: số học, AES/RSA/ECC, khóa và kho khóa, chữ ký, `SecureMessenger`/`AuditLogger`, phân quyền. Dữ liệu mẫu dùng chung đặt trong `tests/test_data/`.
-
-Kiểm tra phong cách mã và quy tắc tầng:
-
-```bash
-ruff check .           # phong cách mã (PEP 8)
-lint-imports           # kiểm tra chiều gọi giữa các tầng
-```
-
-## Đóng gói thành một tệp thực thi
-
-```bash
-pyinstaller --onefile --name SecureMessagingSystem src/secure_messaging/__main__.py
-```
-
-Tệp tạo ra nằm trong `dist/`. Chạy tệp này trên máy khác không cần cài Python. Thư mục `data/` được tạo cạnh tệp thực thi ở lần chạy đầu.
-
-## Kiến trúc
-
-Hệ thống có 25 lớp chia thành 5 tầng. Chiều gọi chỉ đi xuống, không có lời gọi ngược lên tầng trên.
-
-| Tầng | Thư mục | Lớp |
-|---|---|---|
-| Giao diện | `presentation/` | `ConsoleMenu` |
-| Dịch vụ | `services/` | `SecureMessenger`, `KeyService`, `CipherFactory`, `AuditLogger` |
-| Nghiệp vụ | `business/` | `ICipher`, `CipherBase`, `AesCipher`, `RsaCipher`, `EccCipher`, `EllipticCurve`, `BigIntCalculator`, `ISigner`, `RsaSigner`, `EcdsaSigner` |
-| Thực thể | `entities/` | `CipherType`, `User`, `DigitalSignature`, `AsymmetricKey`, `PublicKey`, `PrivateKey`, `KeyPair` |
-| Hạ tầng | `infrastructure/` | `IKeyRepository`, `FileKeyRepository`, `CryptoException` |
-
-### Design Pattern
-
-| Mẫu | Vai trò các lớp | Lý do dùng |
-|---|---|---|
-| Strategy | `ICipher` là chiến lược; `AesCipher`, `RsaCipher`, `EccCipher` là chiến lược cụ thể; `SecureMessenger` là ngữ cảnh | Đổi thuật toán lúc chạy (`set_cipher`) mà không sửa code gọi |
-| Factory | `CipherFactory` tạo `ICipher` theo `CipherType` | Gom việc khởi tạo vào một chỗ, nơi gọi chỉ biết interface |
-| Template Method | `CipherBase` định nghĩa khung `encrypt/decrypt`; lớp con cài `_do_encrypt/_do_decrypt` | Mọi thuật toán dùng chung bước kiểm tra đầu vào |
-| Repository | `IKeyRepository`, `FileKeyRepository`; `KeyService` là client | Đổi nơi lưu khóa mà không sửa nghiệp vụ |
-| Observer | `SecureMessenger` phát sự kiện `MessageProcessed`; `AuditLogger` đăng ký nhận | Ghi nhật ký mà `SecureMessenger` không phụ thuộc `AuditLogger` |
-
-### Cấu trúc thư mục
-
-```
-
-SecureMessagingSystem/
-├── pyproject.toml
-├── README.md
-├── .gitignore
-│
-├── config/
-│   └── config.json
-│
-├── data/
-│   ├── keys/
-│   └── logs/
-│
-├── docs/
-│   ├── uml/
-│   ├── use_cases/
-│   └── reports/
-│
-├── src/
-│   └── secure_messaging/
-│       ├── __init__.py
-│       ├── __main__.py
-│       │
-│       ├── presentation/
-│       │   ├── __init__.py
-│       │   └── console_menu.py
-│       │
-│       ├── services/
-│       │   ├── __init__.py
-│       │   ├── key_service.py
-│       │   ├── secure_messenger.py
-│       │   └── audit_logger.py
-│       │
-│       ├── business/
-│       │   ├── __init__.py
-│       │   ├── crypto/
-│       │   │   ├── __init__.py
-│       │   │   ├── interfaces.py
-│       │   │   ├── cipher_base.py
-│       │   │   ├── aes_cipher.py
-│       │   │   ├── rsa_cipher.py
-│       │   │   ├── ecc_cipher.py
-│       │   │   └── cipher_factory.py
-│       │   │
-│       │   ├── arithmetic/
-│       │   │   ├── __init__.py
-│       │   │   ├── bigint_calculator.py
-│       │   │   ├── ec_point.py
-│       │   │   └── elliptic_curve.py
-│       │   │
-│       │   └── signing/
-│       │       ├── __init__.py
-│       │       ├── interfaces.py
-│       │       ├── rsa_signer.py
-│       │       ├── ecdsa_signer.py
-│       │       └── digital_signature.py
-│       │
-│       ├── entities/
-│       │   ├── __init__.py
-│       │   ├── user.py
-│       │   └── keys/
-│       │       ├── __init__.py
-│       │       ├── asymmetric_key.py
-│       │       ├── public_key.py
-│       │       ├── private_key.py
-│       │       └── key_pair.py
-│       │
-│       ├── infrastructure/
-│       │   ├── __init__.py
-│       │   ├── config/
-│       │   │   ├── __init__.py
-│       │   │   └── app_config.py
-│       │   └── persistence/
-│       │       ├── __init__.py
-│       │       ├── key_repository.py
-│       │       └── file_key_repository.py
-│       │
-│       └── exceptions/
-│           ├── __init__.py
-│           ├── crypto_exception.py
-│           ├── key_revoked_exception.py
-│           └── key_expired_exception.py
-│
-└── tests/
-    ├── unit/
-    ├── integration/
-    └── conftest.py
-
-```
-
-## Quy tắc nghiệp vụ
-
-| Mã | Quy tắc | Cài đặt tại |
-|---|---|---|
-| QT1 | Khóa AES dài 16, 24 hoặc 32 byte | `AesCipher.__init__` |
-| QT2 | Mỗi lần mã hóa GCM sinh nonce mới | `AesCipher` (`_generate_nonce`, `_do_encrypt`) |
-| QT3 | Bản mã GCM bị sửa thì giải mã báo lỗi xác thực | `AesCipher._do_decrypt` |
-| QT4 | Khóa RSA có n ≥ 2048 bit, e = 65537, gcd(e, φ) = 1 | `KeyService.generate` |
-| QT5 | Dữ liệu vượt giới hạn khối RSA-OAEP thì báo lỗi | `RsaCipher` (`_max_block_size`, `_do_encrypt`) |
-| QT6 | Điểm ECC phải nằm trên đường cong đã chọn | `EllipticCurve.is_on_curve` |
-| QT7 | Luôn băm SHA-256 trước khi ký và khi xác minh | `RsaSigner`, `EcdsaSigner` |
-| QT8 | Khóa hết hạn hoặc bị thu hồi thì không được dùng để ký | `KeyService.ensure_not_revoked`, `SecureMessenger.sign` |
-| QT9 | Khóa riêng không được xuất ra ngoài hay ghi vào log | `PrivateKey`, `AuditLogger` |
-| QT10 | Chỉ Quản trị viên được thu hồi khóa và xem nhật ký | `ConsoleMenu` (kiểm tra `User.is_admin`) |
-
-Vi phạm quy tắc thì ném `CryptoException` (trừ khi bảng nói khác); các test tương ứng nằm trong `tests/`.
-
-## Làm việc nhóm với Git
-
-| Nhánh | Mục đích |
-|---|---|
-| `main` | Bản ổn định, chỉ nhận merge từ `integration` |
-| `feature/crypto` | Phân hệ 1 (Minh Đức) |
-| `feature/signature` | Phân hệ 2 (Quang Chiến) |
-| `integration` | Tích hợp hai phân hệ, chạy đầu-cuối trước khi lên `main` |
-
-- Gộp nhánh bằng Pull Request; mỗi người duyệt ít nhất một PR của người kia.
-- Commit theo quy ước `feat`, `fix`, `test`, `docs`, `chore`, ví dụ `feat(aes): implement AesCipher with GCM and nonce handling`.
-- Các interface chung (`ICipher`, `ISigner`, `IKeyRepository`, `BigIntCalculator`, `KeyPair`) được chốt từ tuần 1; đổi chữ ký phải báo người còn lại.
-
-## Tài liệu
-
-- Báo cáo: `docs/report/`
-- UML lớp: `docs/uml/`
-- Sơ đồ use case, hoạt động, tuần tự: `docs/diagrams/`
+Code dùng PEP 8; khi tạo PR, tách theo task và giao thành viên còn lại review. Không commit `data/`, mật khẩu, khóa riêng, hoặc file build.

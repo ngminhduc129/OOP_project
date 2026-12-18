@@ -7,6 +7,7 @@ Danh sách:
 03_sequence_rsa_keygen.puml   Sequence: sinh khóa RSA (UC3)
 04_sequence_sign_verify.puml  Sequence: ký và xác minh (UC5, UC6)
 05_activity_revoke_audit.puml Activity: thu hồi khóa và ghi nhật ký (UC7)
+06_sequence_rsa_hybrid.puml   Sequence: mã hóa RSA hybrid, RSA-OAEP + AES-256-GCM (UC1, T48)
 
 Cách xem:
 - Mermaid: mở file .mmd tại Mermaid Live Editor hoặc dùng Mermaid extension.

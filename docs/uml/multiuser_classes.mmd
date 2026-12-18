@@ -1,0 +1,395 @@
+classDiagram
+direction LR
+%% Python · CryptoLab đa người dùng. Các lớp kho nhận cùng một kết nối SQLite từ dịch vụ.
+namespace UI {
+    class ExchangeConsole
+    class DesktopApp {
+        +show_auth()
+        +start_demo()
+    }
+    class Demo
+    class ExchangeDesktop {
+        +home()
+        +keys()
+        +password()
+        +logout()
+    }
+    class Navigation
+    class ScrollArea
+    class DocumentPages {
+        +send()
+        +inbox()
+        +sent()
+    }
+    class AdminPages {
+        +users()
+        +roles()
+        +revoke()
+        +audit()
+    }
+    class ToolPages {
+        +encrypt()
+        +decrypt()
+        +sign()
+        +verify()
+        +public()
+    }
+    class Source
+    class Output
+}
+
+class Exchange
+DesktopApp *-- ExchangeDesktop : mỗi cửa sổ một phiên
+DesktopApp o-- Demo
+DesktopApp ..> Exchange : dữ liệu thật
+Demo *-- Exchange : SQLite tạm
+ExchangeConsole --> Exchange
+ExchangeDesktop --> Exchange
+ExchangeDesktop ..> Session
+ExchangeDesktop *-- Navigation
+ExchangeDesktop *-- ScrollArea
+Navigation *-- ScrollArea
+ExchangeDesktop *-- DocumentPages
+ExchangeDesktop *-- AdminPages
+ExchangeDesktop *-- ToolPages
+DocumentPages --> DocumentService
+AdminPages --> ExchangeAudit
+AdminPages --> AccountService
+AdminPages --> VersionedKeyService
+ToolPages ..> Source
+ToolPages ..> Output
+ToolPages --> CryptoToolService
+ToolPages --> VersionedKeyService
+
+namespace Accounts {
+    class Account {
+        +id
+        +name
+        +active
+        +roles
+    }
+    class Session {
+        +token
+        +account
+        +expires_at
+    }
+    class Permission {
+        <<enumeration>>
+        DOCUMENT_SEND
+        DOCUMENT_RECEIVE
+        OWN_KEYS
+        ACCOUNT_MANAGE
+        ROLE_ASSIGN
+        KEY_REVOKE
+        AUDIT_READ
+    }
+    class AccessService {
+        +require_session(conn, session_token)
+        +require_permission(conn, session_token, permission)
+        +effective_permissions(account)
+    }
+    class AccountService {
+        +needs_bootstrap()
+        +bootstrap_admin()
+        +register()
+        +login()
+        +logout()
+        +change_password()
+        +validate_session()
+        +effective_permissions()
+        +recipient_ids()
+        +list_accounts()
+        +update_profile()
+        +set_status()
+        +roles_for_assignment()
+        +assign_roles()
+    }
+}
+note for Account "ROLES: user, admin, auditor, key_officer, account_manager, role_manager"
+note for AccountService "Luôn giữ ít nhất một tài khoản hoạt động có ROLE_ASSIGN."
+Session o-- Account
+AccountService ..> Session
+AccountService --> AccessService
+AccountService --> IAccountRepository
+AccessService --> IAccountRepository
+AccessService ..> Permission
+AccessService ..> Account
+
+namespace Keys {
+    class VersionedKeyService {
+        +generate()
+        +replace()
+        +revoke()
+        +lookup_public()
+        +list_own()
+        +list_for_revocation()
+        +get_public_key()
+        +private_material()
+        +unlock()
+    }
+    class KeyVersion {
+        +id
+        +owner
+        +algorithm
+        +public_der
+        +starts
+        +expires
+        +retired_at
+        +revoked
+        +revoked_at
+        +valid_at(at)
+    }
+    class key_service {
+        <<module>>
+        +generate_key_pair(algorithm, bits, days)
+    }
+    class VerificationKey
+    class KeyPair
+    class PublicKey
+    class PrivateKey {
+        +export_encrypted(password)
+        +wipe()
+    }
+}
+note for KeyVersion "UC3 tạo phiên bản đầu tiên. UC18 thay phiên bản kể cả khi hết hạn hoặc bị thu hồi."
+VersionedKeyService --> AccessService
+VersionedKeyService --> IKeyRepository
+VersionedKeyService --> IPrivateKeyReader
+VersionedKeyService ..> key_service
+VersionedKeyService ..> KeyVersion
+VersionedKeyService ..> VerificationKey
+VersionedKeyService ..> KeyPair
+KeyPair *-- PublicKey
+KeyPair *-- PrivateKey
+
+namespace Documents {
+    class DocumentService {
+        -_crypto
+        -_audit
+        +send(token, recipient_id, name, content, key_password, hash_algorithm)
+        +receive(token, transfer_id, key_password)
+        +list_inbox(token)
+        +list_sent(token)
+    }
+    class InboxEntry {
+        +id
+        +sender
+        +sent_at
+    }
+    class Transfer {
+        +id
+        +sender
+        +recipient
+        +sent_at
+        +status
+        +signing_key_id
+        +recipient_key_id
+        +signing_format_version
+        +signing_algorithm
+        +encryption_algorithm
+        +reason
+    }
+    class Document {
+        +name
+        +content
+    }
+    class document_payload {
+        <<module>>
+        +signed_bytes(transfer, document)
+        +pack(document, signature, transfer)
+        +unpack(raw, transfer)
+    }
+}
+note for document_payload "Gửi v2, đọc v1 và v2. Chữ ký v2 gắn nội dung, tên tệp, định tuyến, khóa, thuật toán và giờ UTC đến mili giây."
+DocumentService --> AccessService
+DocumentService --> VersionedKeyService
+DocumentService --> IAccountRepository
+DocumentService --> IDocumentRepository
+DocumentService ..> document_payload
+DocumentService ..> Document : chỉ trả sau xác minh
+document_payload ..> Transfer
+document_payload ..> Document
+IDocumentRepository ..> InboxEntry : danh sách đến
+IDocumentRepository ..> Transfer : kết quả gửi
+
+namespace SQLite {
+    class SqliteUnitOfWork {
+        +transaction(write)
+    }
+    class ExchangeDatabase
+    class IAccountRepository {
+        <<interface>>
+        +get(conn, account_id)
+        +get_roles(conn, account_id)
+        +lookup_session(conn, token_hash, now)
+        +invalidate_sessions(conn, account_id)
+    }
+    class IKeyRepository {
+        <<interface>>
+        +find(conn, owner, key_id)
+        +find_latest(conn, owner)
+        +save(conn, version, encrypted_key, expected_latest_id)
+        +revoke(conn, owner, key_id, revoked_at)
+    }
+    class IPrivateKeyReader {
+        <<interface>>
+        +read_private(conn, owner, key_id)
+    }
+    class IDocumentRepository {
+        <<interface>>
+        +commit_outcome(conn, transfer, envelope)
+        +list_inbox(conn, owner)
+        +list_sent(conn, owner)
+        +find_received(conn, owner, transfer_id)
+    }
+    class SqliteAccountRepository
+    class SqliteVersionedKeyRepository {
+        +list_versions(conn, owner)
+    }
+    class SqliteDocumentRepository
+}
+note for ExchangeDatabase "account, account_role, session, key_version, transfer, exchange_audit"
+SqliteUnitOfWork <|-- ExchangeDatabase
+IAccountRepository <|.. SqliteAccountRepository
+IDocumentRepository <|.. SqliteDocumentRepository
+IKeyRepository <|.. SqliteVersionedKeyRepository
+IPrivateKeyReader <|.. SqliteVersionedKeyRepository
+
+namespace Audit {
+    class ExchangeAudit {
+        +operation(token, action, subject)
+        +append(conn, actor, action, subject, result)
+        +read_all(token)
+    }
+    class _Operation {
+        -_events
+        +on_message_processed(event)
+        +complete(conn, result)
+    }
+    class IMessageObserver {
+        <<interface>>
+        +on_message_processed(event)
+    }
+    class AuditEntry {
+        +at
+        +actor
+        +action
+        +subject
+        +result
+        +reason
+    }
+}
+note for ExchangeAudit "Thành công ghi cùng giao dịch. Nếu bị từ chối hoặc rollback, ghi trong giao dịch riêng."
+ExchangeAudit --> AccessService : AUDIT_READ
+ExchangeAudit ..> AuditEntry
+ExchangeAudit ..> _Operation : tạo bộ đệm theo lượt
+IMessageObserver <|.. _Operation
+AccountService --> ExchangeAudit
+VersionedKeyService --> ExchangeAudit
+DocumentService --> ExchangeAudit
+CryptoToolService --> ExchangeAudit
+ExchangeAudit --> SqliteUnitOfWork
+AccountService --> SqliteUnitOfWork
+VersionedKeyService --> SqliteUnitOfWork
+DocumentService --> SqliteUnitOfWork
+CryptoToolService --> SqliteUnitOfWork
+
+namespace Cryptography {
+    class CryptoToolService {
+        +encrypt()
+        +decrypt()
+        +sign()
+        +verify()
+    }
+    class CryptoContextFactory {
+        +create_context(observer, owner, pair)
+        +create_signer(signing_format_version, signing_algorithm)
+    }
+    class SecureMessenger {
+        +subscribe(callback)
+        +set_cipher(cipher)
+        +set_signer(signer)
+        +send(data)
+        +receive(data)
+        +sign(data, owner, algorithm)
+        +verify(data, signature, public)
+    }
+    class BoundKey
+    class HashService {
+        +digest(data, hash_algorithm)
+    }
+    class DigitalSignature
+    class ISigner {
+        <<interface>>
+        +sign(digest, private)
+        +verify(digest, signature, public)
+    }
+    class RsaSigner
+    class EcdsaSigner
+    class EcdsaP256Signer
+    class CipherFactory {
+        +create_symmetric(cipher_type, key)
+        +create_asymmetric(cipher_type, key_pair)
+    }
+    class CipherType {
+        <<enumeration>>
+        AES
+        RSA
+        ECC
+        CHACHA20
+    }
+    class ICipher {
+        <<interface>>
+        +encrypt(data)
+        +decrypt(ciphertext)
+    }
+    class CipherBase {
+        <<abstract>>
+        +do_encrypt(data)
+        +do_decrypt(ciphertext)
+    }
+    class RsaCipher
+    class EccCipher
+    class AesCipher
+    class ChaCha20Cipher
+    class EllipticCurve
+    class ECPoint
+}
+note for CryptoContextFactory "v2: RSA-PSS SHA-256, SHA-384 hoặc SHA-512. ECDSA P-256 SHA-256."
+CryptoToolService --> AccessService
+CryptoToolService --> VersionedKeyService
+CryptoToolService --> IAccountRepository
+CryptoToolService ..> CipherFactory
+DocumentService ..> CipherFactory
+CryptoToolService --> CryptoContextFactory
+DocumentService --> CryptoContextFactory
+CryptoContextFactory ..> SecureMessenger : tạo và đăng ký observer
+CryptoContextFactory ..> ISigner : chọn theo phiên bản
+CryptoContextFactory ..> BoundKey
+BoundKey o-- KeyPair
+SecureMessenger --> BoundKey
+SecureMessenger --> IMessageObserver : phát sự kiện
+SecureMessenger --> ICipher : Strategy
+SecureMessenger --> ISigner : Strategy
+SecureMessenger ..> HashService
+SecureMessenger ..> DigitalSignature
+ISigner <|.. RsaSigner
+ISigner <|.. EcdsaSigner
+EcdsaSigner <|-- EcdsaP256Signer
+CipherFactory ..> CipherType
+CipherFactory ..> ICipher
+ICipher <|.. CipherBase
+CipherBase <|-- RsaCipher
+CipherBase <|-- EccCipher
+CipherBase <|-- AesCipher
+CipherBase <|-- ChaCha20Cipher
+EccCipher ..> EllipticCurve
+EllipticCurve ..> ECPoint
+
+Exchange *-- ExchangeDatabase
+Exchange *-- AccountService
+Exchange *-- AccessService
+Exchange *-- VersionedKeyService
+Exchange *-- DocumentService
+Exchange *-- CryptoToolService
+Exchange *-- ExchangeAudit

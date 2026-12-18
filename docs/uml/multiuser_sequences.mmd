@@ -1,0 +1,73 @@
+sequenceDiagram
+autonumber
+actor A as Người gửi
+actor B as Người nhận
+participant UI as ExchangeDesktop / ExchangeConsole
+participant D as DocumentService
+participant X as AccessService
+participant K as VersionedKeyService
+participant F as CryptoContextFactory
+participant M as SecureMessenger
+participant R as SqliteDocumentRepository
+participant L as ExchangeAudit
+participant U as SqliteUnitOfWork
+
+A->>UI: Chọn người nhận, nội dung và cấu hình ký
+UI->>D: send(token, recipient, name, data, password, hash_algorithm)
+D->>X: require_permission(DOCUMENT_SEND)
+alt Từ chối trước khi cấp mã
+    D->>L: Ghi từ chối trong giao dịch riêng
+    D-->>UI: Không tạo giao dịch gửi
+else Có quyền
+    D->>D: Cấp mã và kiểm tra người nhận
+    D->>K: Khóa công khai nhận và khóa ký đang hoạt động
+    Note over D,L: Lỗi sau cấp mã đi theo nhánh FAILED ở dưới
+    D->>F: create_context(observer, owner, pair) và create_signer(2, profile)
+    F->>M: Tạo Context riêng và subscribe(observer)
+    D->>M: set_signer và sign(dữ liệu chuẩn QT7)
+    D->>M: set_cipher từ CipherFactory và send(gói đã ký)
+    M-->>L: Observer đệm kết quả ký và mã hóa
+    D->>U: BEGIN IMMEDIATE
+    D->>X: Kiểm lại phiên và DOCUMENT_SEND
+    D->>K: Kiểm lại tài khoản nhận, hai khóa và hiệu lực tại sent_at
+    alt Đủ điều kiện và ghi thành công
+        D->>R: commit_outcome(SENT, envelope) trên kết nối chung
+        D->>L: Ghi sự kiện và kết quả gửi
+        D->>U: COMMIT
+        D-->>UI: Đã gửi
+    else Lỗi nghiệp vụ hoặc lỗi ghi
+        D->>U: Rollback nếu có, mở giao dịch mới
+        D->>R: commit_outcome(FAILED, lý do, không có gói)
+        D->>L: Ghi sự kiện và nguyên nhân
+        D->>U: COMMIT
+        D-->>UI: Gửi lỗi, hoặc báo lỗi lưu nếu giao dịch thứ hai thất bại
+    end
+end
+
+B->>UI: Chọn tài liệu từ hộp thư
+UI->>D: receive(token, id, password)
+D->>X: require_permission(DOCUMENT_RECEIVE)
+D->>R: find_received(recipient, id)
+alt Không có quyền hoặc sai chủ
+    D->>L: Ghi từ chối riêng
+    D-->>UI: Từ chối trước khi đọc khóa
+else Đúng chủ
+    D->>K: Đúng hai phiên bản khóa theo thời điểm gửi
+    D->>F: Tạo Context, chọn đúng định dạng v1 hoặc v2 và hồ sơ ký
+    D->>M: Giải mã, đối chiếu metadata và xác minh
+    M-->>L: Đệm kết quả mật mã
+    alt Xác minh thành công
+        D->>U: BEGIN IMMEDIATE
+        D->>X: Kiểm lại phiên và quyền nhận
+        D->>R: Đối chiếu chủ, giao dịch và gói
+        D->>K: Kiểm lại hai phiên bản khóa
+        D->>L: Ghi sự kiện và kết quả nhận
+        D->>U: COMMIT
+        D-->>UI: Chỉ trả tài liệu sau commit thành công
+        UI-->>B: Xem hoặc lưu tệp
+    else Bất kỳ bước nào lỗi
+        D->>U: Rollback nếu có
+        D->>L: Ghi lỗi riêng nếu có thể
+        D-->>UI: Không trả bản rõ
+    end
+end
