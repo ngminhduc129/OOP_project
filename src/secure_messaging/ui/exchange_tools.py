@@ -1,22 +1,21 @@
 """Standalone tools. All key access is delegated to the active exchange session."""
 
-import json
 import secrets
 import tkinter as tk
-from base64 import b64decode, b64encode
+from base64 import b64encode
 from pathlib import Path
-from tkinter import filedialog, simpledialog, ttk
+from tkinter import filedialog, ttk
 
 from secure_messaging.business.signing.document_payload import MAX_DOCUMENT_BYTES
 from secure_messaging.services.crypto_tools import MAX_PACKAGE
+from secure_messaging.ui import theme
 from secure_messaging.ui.exchange_documents import save_new
 from secure_messaging.ui.exchange_widgets import (
     AMBER,
-    GREEN,
     INK,
     MUTED,
-    RED,
     WHITE,
+    SummaryCard,
     editor,
     field,
     label,
@@ -24,6 +23,7 @@ from secure_messaging.ui.exchange_widgets import (
     local_time,
     paragraph,
 )
+from secure_messaging.ui.win_ime import protect_masked_entry
 
 ALGORITHMS = {
     "AES-GCM": "AES",
@@ -59,7 +59,8 @@ def read_hex(text):
 
 def secret_row(w, parent, var, *, allow_copy=False):
     row = line(parent, (4, 6))
-    entry = ttk.Entry(row, textvariable=var, show="•", width=10)
+    entry = ttk.Entry(row, textvariable=var, show="•", width=10, font=theme.FONTS["entry"])
+    protect_masked_entry(entry)
     entry.pack(side="left", fill="x", expand=True)
 
     def toggle():
@@ -80,28 +81,34 @@ def secret_row(w, parent, var, *, allow_copy=False):
 
 
 def split(w):
-    area = tk.Frame(w.body, bg=WHITE)
-    area.pack(fill="both", expand=True)
-    left, right = (tk.Frame(area, bg=WHITE) for _ in range(2))
-    area.columnconfigure(0, weight=1, uniform="tools")
+    area = line(w.body, (theme.S8, 0))
+    area.pack_configure(fill="both", expand=True)
+    left, right = (theme.Card(area, stretch=True) for _ in range(2))
     area.rowconfigure(0, weight=1)
     wide = None
 
     def arrange(event=None):
         nonlocal wide
-        state = (event.width if event else w.body.winfo_width()) >= 680
+        state = (event.width if event else area.winfo_width()) >= theme.PANEL_BREAKPOINT
         if state == wide:
             return
         wide = state
+        area.columnconfigure(0, weight=1, uniform="tools" if wide else "")
         area.columnconfigure(1, weight=int(wide), uniform="tools" if wide else "")
         area.rowconfigure(1, weight=int(not wide))
-        left.grid(row=0, column=0, sticky="nsew", padx=(0, 8 if wide else 0))
-        right.grid(row=int(not wide), column=int(wide), sticky="nsew", padx=(8 if wide else 0, 0))
-        w.top.after_idle(w.area.fit)
+        left.grid(row=0, column=0, sticky="nsew", padx=(0, theme.S8 if wide else 0))
+        right.grid(
+            row=int(not wide),
+            column=int(wide),
+            sticky="nsew",
+            padx=(theme.S4 if wide else 0, 0),
+            pady=(0 if wide else theme.S8, 0),
+        )
+        w.defer(w.area.fit)
 
     area.bind("<Configure>", arrange)
     arrange()
-    return left, right
+    return left.body, right.body
 
 
 def watch(box, changed):
@@ -118,7 +125,7 @@ def watch(box, changed):
 class Source:
     """Read files in the worker. Keep binary file bytes out of Tk text controls."""
 
-    def __init__(self, w, parent, changed, *, package=False, initial=None):
+    def __init__(self, w, parent, changed, *, package=False, initial=None, button_factory=None):
         self.path = None
         self.limit = MAX_PACKAGE if package else MAX_DOCUMENT_BYTES
         row = line(parent, (4, 0))
@@ -137,8 +144,9 @@ class Source:
             self.use("")
             changed()
 
-        w.action(row, "Chọn tệp", choose).pack(side="right")
-        w.action(row, "Xóa", clear).pack(side="right", padx=4)
+        action = button_factory or w.action
+        action(row, "Chọn tệp", choose).pack(side="right")
+        action(row, "Xóa", clear).pack(side="right", padx=theme.S4)
         if initial:
             self.use(initial)
         watch(self.box, changed)
@@ -190,6 +198,7 @@ class Output:
         self.copy = w.action(row, "Sao chép", lambda: copy(w, self.data.decode()))
         self.copy.pack(side="right", padx=4)
         self.box = editor(parent, 3)
+        self.placeholder = label(self.box, "Chưa có kết quả", theme.SMALL, MUTED)
         self.clear()
 
     def clear(self, *_):
@@ -200,10 +209,12 @@ class Output:
         self.box.configure(state="normal")
         self.box.delete("1.0", "end")
         self.box.configure(state="disabled")
+        self.placeholder.place(relx=.5, rely=.5, anchor="center")
         if not self.w.busy:
             self.w.notice("")
 
     def display(self, data):
+        self.placeholder.place_forget()
         self.data = data
         self.save.configure(state="normal")
         try:
@@ -247,19 +258,35 @@ class ToolPages:
 
     def encrypt(self):
         w = self.w
-        paragraph(w.body, "Mã hóa văn bản hoặc tệp tối đa 8 MiB. Bản mã không tự gửi vào hộp thư.")
-        group = line(w.body)
+        SummaryCard(
+            w.body, "lock", "Bảo vệ tài liệu",
+            "Mã hóa văn bản hoặc tệp tối đa 8 MiB. Bản mã không tự gửi vào hộp thư.",
+        )
+        card = theme.Card(w.body)
+        card.pack(fill="x")
+        paragraph(card.body, "Cấu hình mã hóa", bold=True)
+        group = line(card.body)
         algorithm = tk.StringVar(group, value=self.prefill.get("algorithm", "AES-GCM"))
         chooser = ttk.Combobox(
-            group, textvariable=algorithm, state="readonly", values=list(ALGORITHMS), width=20
+            group,
+            textvariable=algorithm,
+            state="readonly",
+            values=list(ALGORITHMS),
+            width=20,
+            font=theme.FONTS["entry"],
         )
         chooser.pack(side="left", fill="x", expand=True)
         bits = tk.StringVar(group, value="256")
         sizes = ttk.Combobox(
-            group, textvariable=bits, state="readonly", values=("128", "192", "256"), width=5
+            group,
+            textvariable=bits,
+            state="readonly",
+            values=("128", "192", "256"),
+            width=5,
+            font=theme.FONTS["entry"],
         )
         suffix = label(group, "bit", 10, MUTED)
-        settings = line(w.body)
+        settings = line(card.body)
         sym = tk.Frame(settings, bg=WHITE)
         asym = tk.Frame(settings, bg=WHITE)
         key = tk.StringVar(sym)
@@ -330,12 +357,14 @@ class ToolPages:
 
     def decrypt(self):
         w = self.w
-        paragraph(
-            w.body,
-            "Dán bản mã JSON hoặc chọn tệp do CryptoLab tạo. Thuật toán và phiên bản khóa được nhận diện tự động.",
+        SummaryCard(
+            w.body, "open", "Mở bản mã CryptoLab",
+            "Dán JSON hoặc chọn tệp bản mã. App tự nhận diện thuật toán và phiên bản khóa.",
         )
+        settings = theme.Card(w.body)
+        settings.pack(fill="x")
         label(
-            w.body,
+            settings.body,
             "Khóa hex cho AES / ChaCha20"
             + ("" if w.sample else " hoặc mật khẩu khóa riêng cho RSA / ECC"),
             10,
@@ -343,11 +372,11 @@ class ToolPages:
             True,
             wraplength=300,
         ).pack(anchor="w")
-        secret = tk.StringVar(w.body)
-        secret_row(w, w.body, secret)
+        secret = tk.StringVar(settings.body)
+        secret_row(w, settings.body, secret)
         if w.sample:
             paragraph(
-                w.body,
+                settings.body,
                 "RSA và ECC dùng khóa riêng của bạn trong phiên demo. Để trống ô trên.",
                 MUTED,
                 9,
@@ -376,170 +405,36 @@ class ToolPages:
         w.action(w.body, "Giải mã", submit, primary=True).pack(fill="x", pady=(6, 0))
 
     def sign(self):
-        w = self.w
-        paragraph(
-            w.body,
-            "Ký bằng khóa cá nhân hiện hành. Giữ nguyên văn bản hoặc tệp gốc để xác minh cùng chữ ký JSON.",
-        )
-        keys = w.exchange.keys.list_own(w.token)
-        if keys:
-            kind = "RSA-PSS" if keys[0].algorithm == "RSA" else "ECDSA"
-            paragraph(
-                w.body,
-                f"{w.account.id}   ·   {kind}   ·   SHA-256   ·   {keys[0].id[:10]}",
-                GREEN,
-                10,
-                True,
-            )
-        else:
-            paragraph(w.body, "Bạn cần tạo khóa trong mục Khóa cá nhân trước khi ký.", AMBER)
-        left, right = split(w)
-        out = Output(w, right, "Chữ ký JSON", "chu-ky.json")
-        src = Source(w, left, out.clear)
+        from secure_messaging.ui.sign_page import SignPage
 
-        def submit():
-            out.clear()
-            password = w.secret
-            if not w.sample:
-                raw = simpledialog.askstring(
-                    "Ký số", "Mật khẩu bảo vệ khóa riêng", show="•", parent=w.top
-                )
-                if raw is None:
-                    return
-                password = raw.encode()
-            value = src.snapshot()
-
-            def done():
-                meta = json.loads(out.data)
-                w.notice(f"Đã ký bằng {meta['algorithm']} lúc {local_time(meta['created_at'])}.")
-
-            out.run(
-                lambda: w.exchange.tools.sign(w.token, src.read(value), password).encode(),
-                "Đang ký…",
-                done,
-            )
-
-        def forward():
-            if out.data:
-                self.open("verify", value=src.snapshot(), signature=out.data.decode())
-            else:
-                w.notice("Hãy ký nội dung trước khi chuyển sang xác minh.", AMBER)
-
-        row = line(w.body, 4)
-        w.action(row, "Ký số", submit, primary=True).pack(side="left", fill="x", expand=True)
-        w.action(row, "Chuyển sang xác minh", forward).pack(side="left", padx=(6, 0))
+        SignPage(self.w, self.open, lambda path: read_limited(path, MAX_DOCUMENT_BYTES))
 
     def verify(self):
-        w = self.w
-        paragraph(
-            w.body,
-            "Nhập nội dung gốc và chữ ký JSON. Mặc định, hệ thống tra đúng phiên bản khóa của người ký.",
-        )
-        external = tk.BooleanVar(w.body, value="public" in self.prefill)
-        revision = 0
+        from secure_messaging.ui.verify_page import VerifyPage
 
-        def changed(*_):
-            nonlocal revision
-            revision += 1
-            if not w.busy:
-                w.notice("")
-
-        row = line(w.body)
-        extra = line(w.body)
-        pub = tk.Frame(extra, bg=WHITE)
-        key = field(
-            pub,
-            "Khóa Base64 · chỉ đối chiếu với khóa bạn cung cấp",
-            initial=self.prefill.get("public", ""),
-        )
-        key.trace_add("write", changed)
-
-        def toggle():
-            if external.get():
-                pub.pack(fill="x")
-            else:
-                pub.pack_forget()
-            changed()
-
-        ttk.Checkbutton(
-            row, text="Dùng khóa công khai dán thủ công", variable=external, command=toggle
-        ).pack(side="left")
-        toggle()
-        left, right = split(w)
-        src = Source(w, left, changed, initial=self.prefill.get("value"))
-        header = line(right, (4, 0))
-        label(header, "Chữ ký JSON", 10, INK, True).pack(side="left")
-        box = editor(right, 4)
-        box.insert("1.0", self.prefill.get("signature", ""))
-        watch(box, changed)
-
-        def load_sig():
-            path = filedialog.askopenfilename(parent=w.top)
-            if path:
-
-                def fill(value):
-                    box.delete("1.0", "end")
-                    box.insert("1.0", value)
-                    w.notice("")
-
-                w.job(
-                    lambda: read_limited(Path(path), 16384).decode("utf-8-sig"),
-                    fill,
-                    "Đang đọc chữ ký…",
-                    notify=False,
-                )
-
-        w.action(header, "Mở JSON", load_sig).pack(side="right")
-        w.action(header, "Xóa", lambda: box.delete("1.0", "end")).pack(side="right", padx=4)
-
-        def submit():
-            value = src.snapshot()
-            sig = box.get("1.0", "end-1c")
-            ticket = revision
-            der = None
-            if external.get():
-                try:
-                    der = b64decode("".join(key.get().split()), validate=True)
-                except ValueError as exc:
-                    raise ValueError("Khóa công khai cần ở dạng Base64.") from exc
-
-            def done(ok):
-                if ticket != revision:
-                    w.notice("Nội dung đã đổi. Hãy xác minh lại.", AMBER)
-                elif not ok:
-                    w.notice("Chữ ký không hợp lệ. Kiểm tra nội dung gốc, chữ ký và khóa.", RED)
-                elif der is not None:
-                    w.notice(
-                        "Khớp khóa đã dán. Chưa xác thực danh tính hoặc trạng thái thu hồi.", AMBER
-                    )
-                else:
-                    meta = json.loads(sig)
-                    w.notice(
-                        f"Chữ ký hợp lệ  ·  {meta['signer_id']}  ·  {meta['algorithm']}  ·  {local_time(meta['created_at'])}"
-                    )
-
-            w.job(
-                lambda: w.exchange.tools.verify(w.token, src.read(value), sig, public_der=der),
-                done,
-                "Đang xác minh…",
-            )
-
-        w.action(w.body, "Xác minh", submit, primary=True).pack(fill="x", pady=(6, 0))
+        VerifyPage(self.w, self.prefill)
 
     def public(self):
         w = self.w
-        paragraph(
-            w.body,
-            "Tra cứu khóa công khai hiện hành để mã hóa hoặc kiểm tra chữ ký. Không cần mật khẩu của chủ khóa.",
+        SummaryCard(
+            w.body, "key", "Tra cứu khóa công khai",
+            "Dùng khóa hiện hành để mã hóa hoặc kiểm tra chữ ký. Không cần mật khẩu của chủ khóa.",
         )
         users = [w.account.id, *w.exchange.accounts.recipient_ids(w.token)]
+        lookup_card = theme.Card(w.body)
+        lookup_card.pack(fill="x")
         owner = field(
-            w.body, "Mã tài khoản", initial="alice" if w.sample else users[0], options=users
+            lookup_card.body,
+            "Mã tài khoản",
+            initial="alice" if w.sample else users[0],
+            options=users,
         )
-        toolbar = line(w.body, (2, 8))
-        details = paragraph(w.body, "", INK, 10, True)
-        out = Output(w, w.body, "Khóa Base64", "khoa-cong-khai.txt")
-        row = line(w.body)
+        toolbar = line(lookup_card.body, (theme.S4, theme.S8))
+        result = theme.Card(w.body, stretch=True)
+        result.pack(fill="both", expand=True, pady=(theme.S8, 0))
+        details = paragraph(result.body, "", INK, 10, True)
+        out = Output(w, result.body, "Khóa Base64", "khoa-cong-khai.txt")
+        row = line(result.body)
         version = None
 
         def reset(*_):

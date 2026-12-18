@@ -2,10 +2,12 @@
 
 import tkinter as tk
 from pathlib import Path
-from tkinter import filedialog, simpledialog, ttk
+from tkinter import filedialog, simpledialog
 
 from secure_messaging.business.signing.document_payload import MAX_DOCUMENT_BYTES
 from secure_messaging.infrastructure.exceptions import CryptoException
+from secure_messaging.ui import theme
+from secure_messaging.ui.components import SecondaryButton, SegmentedControl
 from secure_messaging.ui.exchange_console import _REASONS, _STATUS
 from secure_messaging.ui.exchange_widgets import (
     AMBER,
@@ -13,12 +15,15 @@ from secure_messaging.ui.exchange_widgets import (
     INK,
     MUTED,
     RED,
+    SummaryCard,
     Table,
+    combobox,
     editor,
     label,
     line,
     local_time,
     paragraph,
+    surface,
 )
 
 
@@ -52,55 +57,111 @@ class DocumentPages:
     def send(self):
         w = self.window
         panel = w.body
-        paragraph(
-            panel,
-            "Chọn người nhận rồi nhập văn bản hoặc chọn một tệp. "
-            "CryptoLab sẽ ký và mã hóa trước khi gửi.",
+        summary = SummaryCard(
+            panel, "send", "Tóm tắt gửi",
+            "CryptoLab ký và mã hóa nội dung trước khi gửi.",
+            (("Người nhận", "Chưa chọn"), ("Hàm băm khi ký", "—"),
+             ("Khóa cá nhân", "Đang kiểm tra")),
         )
-        label(panel, "Người nhận", 10, INK, True).pack(anchor="w")
-        recipient = ttk.Combobox(panel, width=20)
-        recipient.pack(fill="x", pady=(4, 9))
+        missing_key = tk.Frame(panel, bg=theme.WARNING_BG, padx=theme.S12, pady=theme.S8)
+        label(
+            missing_key, "⚠  Bạn chưa có khóa cá nhân", theme.BODY, AMBER, True
+        ).pack(anchor="w")
+        paragraph(missing_key, "Tạo một cặp khóa để ký trước khi gửi.", AMBER)
+        if "keys" in w.menu:
+            SecondaryButton(
+                missing_key, "Tạo khóa cá nhân", lambda: w.show("keys")
+            ).pack(anchor="w")
+        address = surface(panel, title="Thiết lập gửi")
+        label(address, "Người nhận", theme.SMALL, INK, True).pack(anchor="w")
+        recipient = combobox(address, width=20)
+        recipient.pack(fill="x", pady=(theme.S4, theme.S8))
         recipients = w.exchange.accounts.recipient_ids(w.token)
         recipient.configure(values=recipients)
         if w.sample:
             recipient.set("bob" if w.account.id == "alice" else "alice")
-        options = line(panel, 0)
-        label(options, "Hàm băm khi ký", 10, INK, True).pack(side="left")
-        hashes = ttk.Combobox(options, width=11, state="readonly", values=("SHA-256",))
+        options = line(address)
+        label(options, "Hàm băm khi ký", theme.SMALL, INK, True).pack(side="left")
+        hashes = combobox(options, width=11, state="readonly", values=("SHA-256",))
         hashes.set("SHA-256")
-        hashes.pack(side="left", padx=10)
-        route = paragraph(panel, "", GREEN, 10, True)
+        hashes.pack(side="left", padx=theme.S8)
+        route = paragraph(address, "", GREEN, theme.SMALL, True, pady=(theme.S4, 0))
+
+        sender_ready = False
+
+        def show_summary(*_):
+            summary.set("Người nhận", recipient.get().strip() or "Chưa chọn")
+            summary.set("Hàm băm khi ký", hashes.get() if sender_ready and hashes.get() else "—")
 
         def preview(*_):
+            nonlocal sender_ready
+            missing_key.pack_forget()
             try:
                 signer = w.exchange.keys.lookup_public(w.token, w.account.id)
-                hashes.configure(
-                    values=("SHA-256", "SHA-384", "SHA-512")
-                    if signer.algorithm == "RSA"
-                    else ("SHA-256",)
-                )
-                if signer.algorithm != "RSA":
-                    hashes.set("SHA-256")
+            except CryptoException:
+                try:
+                    has_versions = bool(w.exchange.keys.list_own(w.token))
+                except (CryptoException, PermissionError):
+                    has_versions = True  # Do not infer a missing key from a permission error.
+                sender_ready = has_versions
+                if not has_versions:
+                    send_button.state(("disabled",))
+                    hashes.configure(state="disabled", values=())
+                    hashes.set("")
+                    missing_key.pack(before=address, fill="x", pady=(0, theme.S8))
+                    route.configure(text="", fg=AMBER)
+                else:
+                    # Preserve the service's failure/audit path for an existing invalid key.
+                    send_button.state(("!disabled",))
+                    hashes.configure(state="disabled")
+                    if not hashes.get():
+                        hashes.set("SHA-256")
+                    route.configure(
+                        text="Không có khóa cá nhân đang hiệu lực. Hãy kiểm tra ở Khóa cá nhân.",
+                        fg=AMBER,
+                    )
+                summary.set("Khóa cá nhân", "Không hiệu lực" if has_versions else "Chưa tạo")
+                show_summary()
+                return
+
+            sender_ready = True
+            send_button.state(("!disabled",))
+            allowed = ("SHA-256", "SHA-384", "SHA-512") if signer.algorithm == "RSA" else ("SHA-256",)
+            hashes.configure(state="readonly", values=allowed)
+            if hashes.get() not in allowed:
+                hashes.set(allowed[0])
+            summary.set("Khóa cá nhân", f"Sẵn sàng · {signer.algorithm}")
+            show_summary()
+            alg = "RSA-PSS" if signer.algorithm == "RSA" else "ECDSA"
+            if not recipient.get().strip():
+                route.configure(text=f"Ký {alg} · Chọn người nhận để xem cách mã hóa.", fg=GREEN)
+                return
+            try:
                 receiver = w.exchange.keys.lookup_public(w.token, recipient.get())
             except CryptoException:
-                route.configure(text="Kiểm tra khóa của bạn và người nhận trước khi gửi.", fg=AMBER)
+                route.configure(
+                    text="Không tìm thấy khóa công khai đang hiệu lực của người nhận.", fg=AMBER
+                )
                 return
-            alg = "RSA-PSS" if signer.algorithm == "RSA" else "ECDSA"
             mode_name = "RSA hybrid" if receiver.algorithm == "RSA" else "ECC · ECIES"
             route.configure(text=f"Ký {alg}    →    Mã hóa {mode_name}", fg=GREEN)
 
         recipient.bind("<<ComboboxSelected>>", preview)
         recipient.bind("<FocusOut>", preview)
-        recipient.bind("<KeyRelease>", lambda _: route.configure(text=""))
+        def entered(_):
+            route.configure(text="")
+            show_summary()
+
+        recipient.bind("<KeyRelease>", entered)
+        hashes.bind("<<ComboboxSelected>>", show_summary, add="+")
         w.refresh = preview
-        preview()
-        modes = line(panel, (0, 2))
-        mode = tk.StringVar(panel, value="text")
-        content = tk.Frame(panel, bg=panel["bg"])
+        compose = surface(panel, title="Nội dung tài liệu", expand=True)
+        modes = line(compose, (0, theme.S4))
+        content = tk.Frame(compose, bg=theme.CARD)
         content.pack(fill="both", expand=True)
-        text_panel = tk.Frame(content, bg=panel["bg"])
-        file_panel = tk.Frame(content, bg=panel["bg"])
-        box = editor(text_panel)
+        text_panel = tk.Frame(content, bg=theme.CARD)
+        file_panel = tk.Frame(content, bg=theme.CARD)
+        box = editor(text_panel, 4)
         path = tk.StringVar(panel)
 
         def choose():
@@ -109,27 +170,29 @@ class DocumentPages:
                 path.set(selected)
                 filename.configure(text=Path(selected).name, fg=INK)
 
-        w.action(file_panel, "Chọn tệp…", choose).pack(anchor="w", pady=10)
+        w.action(file_panel, "Chọn tệp…", choose).pack(anchor="w", pady=theme.S8)
         filename = paragraph(file_panel, "Mỗi lần gửi một tệp, tối đa 8 MiB.", MUTED)
 
-        def switch():
+        def switch(value):
             text_panel.pack_forget()
             file_panel.pack_forget()
-            active = text_panel if mode.get() == "text" else file_panel
+            active = text_panel if value == "text" else file_panel
             active.pack(fill="both", expand=True)
 
-        for title, value in (("Văn bản", "text"), ("Tệp đính kèm", "file")):
-            ttk.Radiobutton(modes, text=title, variable=mode, value=value, command=switch).pack(
-                side="left", padx=(0, 15), pady=3
-            )
-        switch()
+        mode = SegmentedControl(
+            modes, (("text", "Văn bản"), ("file", "Tệp đính kèm")), switch, initial="text"
+        )
+        mode.pack(anchor="w")
+        switch(mode.value.get())
 
         def submit():
+            if not sender_ready:
+                return
             target = recipient.get().strip()
             if not target:
                 w.notice("Hãy chọn hoặc nhập mã người nhận.", AMBER)
                 return
-            is_file = mode.get() == "file"
+            is_file = mode.value.get() == "file"
             if is_file and not path.get():
                 w.notice("Hãy chọn tệp cần gửi.", AMBER)
                 return
@@ -170,17 +233,20 @@ class DocumentPages:
 
             w.job(deliver, result, "Đang ký và mã hóa…")
 
-        w.action(panel, "Gửi tài liệu", submit, primary=True).pack(fill="x", pady=(4, 0))
+        send_button = w.action(panel, "Gửi tài liệu", submit, primary=True)
+        send_button.pack(fill="x", pady=(theme.S4, 0))
+        preview()
 
     def sent(self):
         w = self.window
         paragraph(w.body, "Chọn giao dịch để xem kết quả và nguyên nhân nếu gửi lỗi.")
+        history = surface(w.body, title="Danh sách giao dịch", expand=True)
         table = Table(
-            w.body,
+            history,
             [("Người nhận", 100), ("Trạng thái", 90), ("Thời gian", 154), ("Mã giao dịch", 254)],
             "Chưa có tài liệu đã gửi.",
         )
-        detail = paragraph(w.body, "")
+        detail = paragraph(history, "")
 
         def select(_=None):
             tx = table.selected()
@@ -213,16 +279,22 @@ class DocumentPages:
 
     def inbox(self):
         w = self.window
-        paragraph(w.body, "Chọn tài liệu để giải mã và kiểm tra chữ ký của người gửi.")
+        summary = SummaryCard(
+            w.body, "inbox", "Tóm tắt hộp thư",
+            "Chọn giao dịch để giải mã và kiểm tra chữ ký của người gửi.",
+            (("Số tài liệu", "0"), ("Tài liệu đang chọn", "Chưa chọn")),
+        )
+        messages = surface(w.body, title="Danh sách tài liệu", expand=True)
         table = Table(
-            w.body,
+            messages,
             [("Người gửi", 90), ("Thời gian", 154), ("Mã giao dịch", 255)],
             "Chưa có tài liệu trong hộp thư.",
             3,
         )
-        controls = line(w.body, 4)
-        heading = paragraph(w.body, "Nội dung sẽ hiện sau khi xác minh.", MUTED, pady=(5, 0))
-        box = editor(w.body, 3)
+        controls = line(messages, theme.S4)
+        document = surface(w.body, title="Xem trước tài liệu", expand=True)
+        heading = paragraph(document, "Nội dung sẽ hiện sau khi xác minh.", MUTED, pady=0)
+        box = editor(document, 3)
         box.configure(state="disabled")
         verified = None
         chosen = None
@@ -244,6 +316,10 @@ class DocumentPages:
             nonlocal chosen
             tx = table.selected()
             current = tx.id if tx else None
+            summary.set("Tài liệu đang chọn", (
+                verified.name if tx and chosen == tx.id and verified is not None
+                else f"{tx.sender} · {tx.id[:12]}…" if tx else "Chưa chọn"
+            ))
             if current != chosen:
                 chosen = current
                 clear()
@@ -266,6 +342,7 @@ class DocumentPages:
                     w.notice("Bạn đã chuyển sang tài liệu khác.", AMBER)
                     return
                 verified = doc
+                summary.set("Tài liệu đang chọn", doc.name)
                 heading.configure(
                     text=f"Chữ ký hợp lệ · {doc.name} ({len(doc.content):,} byte)", fg=GREEN
                 )
@@ -306,11 +383,12 @@ class DocumentPages:
 
         w.action(controls, "Mở tài liệu", open_document, primary=True).pack(side="left")
         save = w.action(controls, "Lưu tệp", download)
-        save.pack(side="left", padx=8)
+        save.pack(side="left", padx=theme.S8)
         save.configure(state="disabled")
 
         def refresh():
             rows = w.exchange.documents.list_inbox(w.token)
+            summary.set("Số tài liệu", str(len(rows)))
             table.fill(
                 [
                     (

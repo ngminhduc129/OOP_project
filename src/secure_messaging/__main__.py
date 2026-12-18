@@ -24,6 +24,7 @@ def run_desktop(root, config):
     from secure_messaging.ui.desktop import Desktop
     from secure_messaging.ui.profile_picker import show_profiles
 
+    root.option_add("*highlightThickness", 0)
     set_window_icon(root)
     window = None
 
@@ -65,18 +66,24 @@ def main():
     parser.add_argument(
         "--db", default="data/exchange.sqlite3", help="Đường dẫn CSDL trao đổi cục bộ"
     )
+    parser.add_argument(
+        "--fullscreen", action="store_true", help="Mở Desktop toàn màn hình; Esc để thoát"
+    )
     args = parser.parse_args()
+    if args.fullscreen and not args.desktop:
+        parser.error("--fullscreen dùng cùng --desktop")
     try:
         if args.desktop or args.demo:
             from secure_messaging.ui.exchange_app import launch
 
-            launch(args.db, demo=args.demo)
+            launch(args.db, demo=args.demo, fullscreen=args.fullscreen)
             return
         if args.legacy_demo:
             import tkinter as tk
 
-            from secure_messaging.ui.branding import configure_taskbar
+            from secure_messaging.ui.branding import configure_dpi, configure_taskbar
 
+            configure_dpi()
             configure_taskbar()
             run_desktop(tk.Tk(), AppConfig().load())
             return

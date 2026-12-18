@@ -5,17 +5,18 @@ from datetime import datetime, timedelta
 from tkinter import messagebox, ttk
 
 from secure_messaging.services.access_service import ROLES
+from secure_messaging.ui import theme
 from secure_messaging.ui.exchange_console import _REASONS
 from secure_messaging.ui.exchange_widgets import (
     AMBER,
     INK,
-    MUTED,
     Table,
+    combobox,
     field,
-    label,
     line,
     local_time,
     paragraph,
+    surface,
 )
 
 ROLE_NAMES = {
@@ -68,15 +69,17 @@ class AdminPages:
         w = self.w
         accounts = w.exchange.accounts
         paragraph(w.body, "Chọn tài khoản để đổi tên hoặc thay đổi trạng thái truy cập.")
-        search = field(w.body, "Tìm theo tên hoặc mã tài khoản")
+        account_list = surface(w.body, title="Danh sách tài khoản", expand=True)
+        search = field(account_list, "Tìm theo tên hoặc mã tài khoản")
         table = Table(
-            w.body,
+            account_list,
             [("Tài khoản", 102), ("Tên hiển thị", 130), ("Trạng thái", 100)],
             "Chưa có tài khoản.",
             4,
         )
-        name = field(w.body, "Tên hiển thị")
-        controls = line(w.body, 4)
+        details = surface(w.body, title="Tài khoản đang chọn")
+        name = field(details, "Tên hiển thị")
+        controls = line(details, theme.S4)
 
         def select(_=None):
             item = table.selected()
@@ -119,7 +122,7 @@ class AdminPages:
 
         w.action(controls, "Lưu tên", lambda: update(False), primary=True).pack(side="left")
         toggle = w.action(controls, "Khóa tài khoản", lambda: update(True))
-        toggle.pack(side="left", padx=8)
+        toggle.pack(side="left", padx=theme.S8)
         table.view.bind("<<TreeviewSelect>>", select)
         search.trace_add("write", lambda *_: w.call(refresh))
         w.refresh = refresh
@@ -133,7 +136,9 @@ class AdminPages:
             "Tra cứu tài khoản rồi chọn các quyền cần giữ. Đổi vai trò sẽ "
             "kết thúc phiên đăng nhập hiện tại của người đó.",
         )
-        owner = field(w.body, "Mã tài khoản", initial="alice" if w.sample else "")
+        target = surface(w.body, title="Tra cứu tài khoản")
+        owner = field(target, "Mã tài khoản", initial="alice" if w.sample else "")
+        permissions = surface(w.body, title="Vai trò được gán")
         choices = {}
         loaded = None
 
@@ -146,16 +151,16 @@ class AdminPages:
             loaded = owner.get().strip().lower()
             w.notice(f"Đã tải vai trò của {loaded}.")
 
-        w.action(w.body, "Tra cứu", lookup).pack(anchor="w", pady=4)
+        w.action(target, "Tra cứu", lookup).pack(anchor="w", pady=theme.S4)
         for role in ROLES:
-            value = tk.BooleanVar(w.body, value=role == "user")
+            value = tk.BooleanVar(permissions, value=role == "user")
             choices[role] = value
             ttk.Checkbutton(
-                w.body,
+                permissions,
                 text=ROLE_NAMES[role],
                 variable=value,
                 state="disabled" if role == "user" else "normal",
-            ).pack(anchor="w", pady=2)
+            ).pack(anchor="w", pady=(0, theme.S4))
 
         def assign():
             if not loaded or owner.get().strip().lower() != loaded:
@@ -170,7 +175,7 @@ class AdminPages:
             if w in w.app.windows:
                 w.notice("Đã lưu vai trò.")
 
-        w.action(w.body, "Lưu vai trò", assign, primary=True).pack(fill="x", pady=8)
+        w.action(w.body, "Lưu vai trò", assign, primary=True).pack(fill="x", pady=theme.S8)
         if w.sample:
             lookup()
 
@@ -183,9 +188,10 @@ class AdminPages:
             "Chọn đúng phiên bản cần thu hồi. Thao tác này sẽ chặn cả tài liệu cũ dùng khóa đó.",
             AMBER,
         )
-        owner = field(w.body, "Mã chủ khóa", initial="alice" if w.sample else "")
+        keys = surface(w.body, title="Phiên bản khóa", expand=True)
+        owner = field(keys, "Mã chủ khóa", initial="alice" if w.sample else "")
         table = Table(
-            w.body,
+            keys,
             [("Loại", 65), ("Trạng thái", 105), ("Ngày tạo", 102), ("Mã phiên bản", 255)],
             "Chưa có phiên bản khóa.",
             4,
@@ -237,30 +243,30 @@ class AdminPages:
     def audit(self):
         w = self.w
         paragraph(w.body, "Hoạt động mới nhất ở đầu bảng. Chọn một dòng để xem chi tiết.")
-        search = tk.StringVar(w.body)
-        label(w.body, "Tìm tài khoản, thao tác hoặc mã giao dịch", 10, MUTED, True).pack(anchor="w")
-        ttk.Entry(w.body, textvariable=search).pack(fill="x", pady=(3, 5))
-        filters = line(w.body)
-        period = ttk.Combobox(
+        query_panel = surface(w.body, title="Bộ lọc nhật ký")
+        search = field(query_panel, "Tìm tài khoản, thao tác hoặc mã giao dịch")
+        filters = line(query_panel)
+        period = combobox(
             filters,
             state="readonly",
             width=12,
             values=("Mọi lúc", "Hôm nay", "7 ngày qua", "30 ngày qua"),
         )
-        result = ttk.Combobox(
+        result = combobox(
             filters, state="readonly", width=13, values=("Mọi kết quả", "Thành công", "Thất bại")
         )
         period.current(0)
         result.current(0)
-        period.pack(side="left", fill="x", expand=True, padx=(0, 5))
+        period.pack(side="left", fill="x", expand=True, padx=(0, theme.S4))
         result.pack(side="left", fill="x", expand=True)
+        log = surface(w.body, title="Hoạt động", expand=True)
         table = Table(
-            w.body,
+            log,
             [("Tài khoản", 90), ("Hoạt động", 125), ("Kết quả", 100), ("Thời gian", 160)],
             "Chưa có hoạt động phù hợp.",
             4,
         )
-        detail = paragraph(w.body, "", INK, pady=(0, 2))
+        detail = paragraph(log, "", INK, pady=0)
         events = []
 
         def select(_=None):
