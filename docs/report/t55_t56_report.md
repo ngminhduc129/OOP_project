@@ -2,15 +2,16 @@
 
 ## 1. Bài toán và phạm vi
 
-Hai tài khoản trên cùng ứng dụng console trao đổi một tài liệu trong mỗi giao dịch. Alice ký nội dung cùng mã giao dịch, danh tính, thời điểm và mã hai phiên bản khóa. Sau đó gói được mã hóa cho Bob trước khi vào hộp thư. Bob chỉ được đọc khi phiên của mình là người nhận, khóa riêng đúng phiên bản giải mã thành công, chữ ký khớp đúng khóa công khai Alice và hồ sơ không thay đổi trong lúc kiểm tra. Quản trị viên không có quyền đọc hộp thư người khác.
+Hai tài khoản trên cùng ứng dụng Desktop hoặc Console trao đổi một tài liệu trong mỗi giao dịch. Alice ký nội dung cùng mã giao dịch, danh tính, thời điểm và mã hai phiên bản khóa. Sau đó gói được mã hóa cho Bob trước khi vào hộp thư. Bob chỉ được đọc khi phiên của mình là người nhận, khóa riêng đúng phiên bản giải mã thành công, chữ ký khớp đúng khóa công khai Alice và hồ sơ không thay đổi trong lúc kiểm tra. Quản trị viên không có quyền đọc hộp thư người khác.
 
 Phạm vi bám Sheet: 20 UC, 22 QT, 3 nhóm nghiệp vụ, một máy với SQLite. UC20 là Xem lịch sử gửi tài liệu. Không có gửi qua mạng, quản trị cấu hình mật mã lúc chạy, hay ký duyệt nhiều cấp.
 
 ## 2. T03/T05/T06/T08/T10/T48/T49/T59/T60 · Rà soát thiết kế
 
 - Có đủ đặc tả 20 UC, bảng QT, BCE, từ điển lớp và 7 SD. T03 tách UC15 thông tin/trạng thái với UC16 vai trò/quyền. UC14 được hiểu là thao tác mở, không giải mã tại thời điểm gói vào hộp thư.
-- Phân công G14 ghi số 32 đã cũ; bảng thiết kế có 45 thành phần. Số class Python thực tế khác vì vai trò là bảng cấu hình, observer là callback, gói là biểu diễn dữ liệu; không thêm lớp rỗng. Xem bảng đối chiếu T50.
-- SD03/SD04 cần thể hiện AccessService, mã khóa lịch sử và bước kiểm lại trước commit; hình gốc rút gọn một số tham gia thành ghi chú. SD05/AD01 thống nhất ghi audit trong transaction rồi mới xác nhận.
+- Tab Lớp có 50 thành phần thiết kế. Bảng T50 đối chiếu từng thành phần với mã nguồn Python.
+- SD03/SD04 thể hiện kiểm quyền, hai phiên bản khóa, bước kiểm lại trước commit và nhật ký cùng giao dịch.
+
 - Cách triển khai contract tại [T04](t04_contracts_multiuser.md). Tên cũ trong Use case I9:I10 và Quy tắc C25 không dùng để chỉ quyền truy cập mới. Không ghi nhận đã duyệt thay Đức hoặc Chiến.
 
 ## 3. T15/T20/T26/T33/T37/T40/T41 · Code nền
@@ -39,6 +40,9 @@ Phạm vi bám Sheet: 20 UC, 22 QT, 3 nhóm nghiệp vụ, một máy với SQLi
 - TC43–TC48, TC53–TC56: gửi thành công/lỗi, tra khóa ký lịch sử, giải mã và xác minh, sai chữ ký, cách ly hộp thư, khóa nhận đổi trước giao, dữ liệu giao dịch bắt buộc, hai chiều RSA/ECC.
 - Kiểm tra bổ sung: chủ gửi bị vô hiệu giữa thao tác, không dùng lại bản mã của giao dịch khác, console vào/ra trên SQLite mới. Truy vết trong `tests/exchange/`.
 - Chạy `python -m pytest -q tests` và xem unit tests / báo cáo JUnit của worktree. Kết quả chạy cục bộ không đồng nghĩa tích hợp vào nhánh dùng chung.
+
+- TC15–16, TC24, TC31, TC59–60, TC62–63 kiểm tra quyền và vòng đời khóa. TC23, TC30, TC61, TC69 và TC76 kiểm tra Observer, từ chối và lỗi giao dịch nhật ký.
+- TC57–58, TC70–72 kiểm tra quyền quản trị cuối cùng, hủy phiên và hai kết nối tương tranh. TC64–68, TC73–75 và TC77–78 kiểm tra Strategy, quyền trước khi trả dữ liệu, cấu hình ký, tương thích v1 và lỗi commit danh sách.
 
 ## 6. T50/T51/T52/T54/T55/T56 · Hồ sơ kỹ thuật
 

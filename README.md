@@ -4,6 +4,26 @@
 
 Đây là bài tập OOP, chưa thẩm định bảo mật. Không dùng dữ liệu hoặc khóa thật. Tài khoản ứng dụng không thay thế việc kiểm soát quyền truy cập file SQLite ở cấp hệ điều hành. Không có máy chủ, phê duyệt nhiều cấp hoặc đồng bộ qua mạng.
 
+## CryptoLab Desktop trên Windows
+
+Nhấp đúp `dist/CryptoLab-Desktop.exe` hoặc mở `CryptoLab.pyw` bằng Python có Tkinter và thư viện bên dưới. Chạy từ mã nguồn với `python -m secure_messaging --desktop`. Dùng `--demo` để vào thẳng ba cửa sổ.
+
+- **Demo nhanh** mở Alice (RSA), Bob (ECC) và Admin. Nhập văn bản hoặc chọn tệp ở Alice, bấm **Gửi tài liệu**, chọn dòng trong hộp thư Bob và bấm **Mở tài liệu**. Admin xem nhật ký hoặc vào **Khóa hệ thống** để thu hồi đúng phiên bản. Khi cửa sổ hẹp, bấm **☰ Menu** để mở thanh điều hướng. Chọn một mục, bấm ra ngoài hoặc nhấn Esc để đóng.
+- Mỗi lần demo tạo cơ sở dữ liệu tạm và mật khẩu ngẫu nhiên trong bộ nhớ. Đóng hết ba cửa sổ để kết thúc phiên và dọn dữ liệu mẫu. Tệp bạn chủ động lưu ra ngoài vẫn còn.
+- **Đăng nhập / Đăng ký** dùng chung `data/exchange.sqlite3` với console khi chạy từ dự án. Khi kho trống, tạo quản trị viên đầu tiên trên màn hình cài đặt hoặc chạy `CryptoLab.cmd --init-admin`. Sau đó mới mở đăng ký người dùng. Tài khoản thật phải tự đặt mật khẩu bảo vệ khóa. Khi di chuyển riêng bản EXE, dữ liệu nằm cạnh EXE trong thư mục `data`.
+- **Khóa cá nhân** cho phép tạo, thay khóa và theo dõi từng phiên bản. **Khóa công khai** tra cứu theo mã tài khoản, sao chép Base64 và chuyển sang mã hóa hoặc xác minh. Để mở tài liệu đã nhận trước khi thay khóa, dùng mật khẩu của phiên bản khóa tương ứng.
+
+- **Tổng quan** hiển thị trạng thái khóa, số tài liệu và năm giao dịch gần nhất. Tài khoản thật có mục **Đổi mật khẩu** riêng. Các mục quản trị hiển thị theo quyền của phiên.
+
+### Công cụ mật mã
+
+Các thao tác dưới đây ghi nhật ký riêng, không tạo giao dịch trong hộp thư. Chọn văn bản hoặc tệp tối đa 8 MiB.
+
+- **Mã hóa → Giải mã** dùng gói JSON CryptoLab phiên bản 1. AES-GCM (128, 192 hoặc 256 bit) và ChaCha20-Poly1305 (256 bit) dùng khóa hex tự nhập hoặc tạo ngẫu nhiên. Lưu khóa riêng với gói mã trước khi rời trang. Khóa đã chép có thể còn trong bộ nhớ tạm của hệ điều hành.
+- Với RSA hybrid hoặc ECC (ECIES), chọn chủ khóa công khai có thuật toán tương ứng. Chỉ tài khoản nhận dùng được khóa riêng để mở gói. Bản mã độc lập không xác thực danh tính người gửi. Dùng **Gửi tài liệu** khi cần cả chữ ký lẫn mã hóa.
+- **Ký số → Xác minh chữ ký** dùng RSA-PSS hoặc ECDSA theo khóa hiện hành. Giữ tệp gốc và chữ ký JSON. Chọn **Chuyển sang xác minh**, kiểm tra lần đầu, sửa một ký tự rồi kiểm tra lại. Mặc định hệ thống kiểm tra phiên bản khóa đã đăng ký và từ chối khóa bị thu hồi. Dán khóa thủ công chỉ kiểm tra sự khớp với khóa đó. Thời điểm trong gói do bên tạo khai báo, không có dịch vụ chứng thực thời gian.
+- Khung xem trước giới hạn 8.192 ký tự. **Lưu tệp** lấy toàn bộ dữ liệu và cần một tên tệp mới.
+
 ## Chạy
 
 Cần Python 3.11+ với trình điều khiển SQLite và `cryptography`. Trong thư mục repo:
@@ -15,10 +35,10 @@ python -m venv .venv
 .\.venv\Scripts\python -m secure_messaging
 ```
 
-- Chỉ chạy `--init-admin` khi muốn tạo tài khoản quản trị đầu tiên trên **CSDL trống**, trước khi có tài khoản thường. Không có mật khẩu mặc định.
+- Chỉ dùng `--init-admin` trên **CSDL trống**. Nếu đã tạo quản trị viên từ Desktop, bỏ qua lệnh này. Không có mật khẩu mặc định.
 - Trên Windows, sau khi cài thư viện, có thể mở `CryptoLab.cmd`. Nếu Python không nằm trên PATH, chạy bằng đường dẫn trong lệnh trên.
 - Dùng `--db data/demo.sqlite3` cho một CSDL thử riêng; dùng **cùng đường dẫn** giữa khởi tạo và chạy. Mặc định ứng dụng dùng `data/exchange.sqlite3` tương đối với thư mục hiện hành.
-- Bản Tkinter cũ còn ở `--legacy-demo` hoặc `CryptoLab.pyw`, chỉ dùng để minh họa thao tác mật mã đời trước. Alice/Bob/Admin ở đó là danh tính mô phỏng và không chia sẻ CSDL với menu nhiều tài khoản.
+- Bản Tkinter cũ còn ở `--legacy-demo`, chỉ dùng để minh họa thao tác mật mã đời trước. Alice/Bob/Admin ở đó là danh tính mô phỏng và không chia sẻ CSDL với menu nhiều tài khoản.
 
 ## Demo nhiều tài khoản
 
@@ -29,6 +49,13 @@ python -m venv .venv
 
 Các vai trò khai báo sẵn là `user`, `admin`, `auditor`, `key_officer`, `account_manager`, `role_manager`; hệ thống cộng quyền từ các vai trò được gán. Vai trò hạn chế không được tự cấp quyền vượt phạm vi. Mỗi phiên tối đa 8 giờ. Tệp demo tối đa 8 MiB; không ghi đè tệp khi lưu bản đã xác minh.
 
+## Tài liệu v2 và nâng cấp SQLite
+
+- Gửi mới dùng v2. Với RSA-PSS, chọn SHA-256 (mặc định), SHA-384 hoặc SHA-512. Với ECDSA P-256, ứng dụng dùng SHA-256. Thuật toán mã hóa theo khóa của người nhận.
+- Khi mở kho cũ, ứng dụng thêm cột phiên bản chữ ký, thời điểm thu hồi và lý do ghi nhật ký trong một giao dịch. Gói đã gửi trước nâng cấp được kiểm tra bằng định dạng v1 gốc. Nên sao lưu tệp SQLite khi đã đóng ứng dụng trước khi nâng cấp. Cơ sở dữ liệu cũ có tài khoản nhưng thiếu người có quyền gán vai trò cần xử lý riêng. Ứng dụng không tự nâng quyền cho tài khoản bất kỳ.
+- Sau khi khóa hết hạn hoặc bị thu hồi, dùng **Thay cặp khóa**. Khóa đã thay hoặc hết hạn chỉ mở được gói gửi khi khóa còn hiệu lực. Khóa đã thu hồi bị chặn cả với tài liệu cũ. Đổi mật khẩu đăng nhập hủy mọi phiên, giữ nguyên mật khẩu khóa.
+- Hệ thống giữ tối thiểu một tài khoản hoạt động có quyền gán vai trò. Nhật ký ghi thao tác bị từ chối và ghi riêng các bước mật mã. Nếu lưu nhật ký thất bại, giao dịch bị hoàn tác. Chỉ trả danh sách hoặc tài liệu đã xác minh sau khi ghi thành công.
+
 ## Kiểm thử và đóng gói
 
 ```powershell
@@ -37,6 +64,7 @@ Các vai trò khai báo sẵn là `user`, `admin`, `auditor`, `key_officer`, `ac
 .\.venv\Scripts\python -m pip install -e ".[package]"
 .\.venv\Scripts\python -m PyInstaller --noconfirm --onefile --console --name CryptoLab --paths src --add-data "src/secure_messaging/ui/assets:secure_messaging/ui/assets" tools/cryptolab_entry.py
 .\dist\CryptoLab.exe --help
+.\.venv\Scripts\python -m PyInstaller --noconfirm --onefile --windowed --name CryptoLab-Desktop --paths src --icon src/secure_messaging/ui/assets/cryptolab.ico --add-data "src/secure_messaging/ui/assets:secure_messaging/ui/assets" CryptoLab.pyw
 ```
 
 Copy `CryptoLab.exe` ra máy Windows tương thích rồi chạy trên CSDL rỗng. Không kèm thư mục `data` đang dùng. Build ở Windows không chứng minh bản Linux/macOS chạy được.
@@ -44,7 +72,7 @@ Copy `CryptoLab.exe` ra máy Windows tương thích rồi chạy trên CSDL rỗ
 ## Kiến trúc và tài liệu
 
 - Tài khoản/khóa: `AccountService`, `AccessService`, `VersionedKeyService`, bộ kho SQLite.
-- Trao đổi: `DocumentService` điều phối `SecureMessenger`, `CipherFactory` và kho. RSA-OAEP bọc khóa AES-256; ECIES dùng ECDH + HKDF rồi AES-GCM. Chữ ký RSA-PSS/ECDSA ký cả nội dung và thông tin giao dịch, một lần băm SHA-256 mỗi thao tác. ChaCha20-Poly1305 là phần kỹ thuật nền độc lập, không thay AES-GCM của gói gửi theo Sheet.
+- Trao đổi: `DocumentService` dùng `CryptoContextFactory` tạo `SecureMessenger` riêng từng lượt và `CipherFactory` tạo thuật toán mã hóa. RSA-OAEP bọc khóa AES-256; ECIES dùng ECDH + HKDF rồi AES-GCM. Chữ ký RSA-PSS/ECDSA ký cả nội dung và thông tin giao dịch, băm đúng một lần theo cấu hình của giao dịch. ChaCha20-Poly1305 là phần kỹ thuật nền độc lập, không thay AES-GCM của gói gửi theo Sheet.
 - Quản trị: kiểm phiên, quyền theo vai trò, thu hồi đúng phiên bản; nhật ký chỉ có metadata. Khóa riêng lưu bằng PKCS#8 mã hóa; bỏ tham chiếu sau dùng, không khẳng định Python xóa sạch mọi bản sao trong bộ nhớ.
 - [Hợp đồng và quy ước tích hợp](docs/report/t04_contracts_multiuser.md) · [UML code thực tế](docs/uml/multiuser_classes.mmd) · [SD gửi/mở](docs/uml/multiuser_sequences.mmd).
 

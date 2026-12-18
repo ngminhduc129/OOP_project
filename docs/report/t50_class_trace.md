@@ -1,6 +1,6 @@
 # T50/T51/T52 · Đối chiếu thiết kế với code
 
-Căn cứ: 45 tên trong tab **Lớp**, phạm vi console/SQLite của tab **Bài toán và phạm vi**, code trên worktree nhánh `work/cryptolab-multiuser`. Đây là đối chiếu triển khai, không phải phê duyệt thay người làm. `Phân công!G14` còn số 32; 45 là số **thành phần dự kiến**, không phải số class nguồn.
+Bảng đối chiếu 50 thành phần thiết kế trong tab **Lớp** với bản Python dùng chung SQLite cho Console và Desktop. Một thành phần thiết kế có thể được cài đặt bằng lớp, giao diện, hàm hoặc cấu trúc dữ liệu.
 
 | Thành phần dự kiến | Tầng thiết kế | Hiện thực trong src/secure_messaging |
 |---|---|---|
@@ -21,7 +21,7 @@ Căn cứ: 45 tên trong tab **Lớp**, phạm vi console/SQLite của tab **Bà
 | `RsaSigner` | Nghiệp vụ | business/signing/signers.py |
 | `EcdsaSigner` | Nghiệp vụ | business/signing/signers.py |
 | `DigitalSignature` | Thực thể | entities/identity.py |
-| `IKeyRepository` | Hạ tầng | infrastructure/repositories.py (kho nền, không đổi) |
+| `IKeyRepository` | Hạ tầng | infrastructure/versioned_keys.py (kho phiên bản), infrastructure/repositories.py (kho nền) |
 | `FileKeyRepository` | Hạ tầng | infrastructure/repositories.py (kho nền) |
 | `KeyService` | Dịch vụ | services/key_service.py (nền); services/versioned_key_service.py (vòng đời mới) |
 | `SecureMessenger` | Dịch vụ | services/messenger.py |
@@ -38,7 +38,7 @@ Căn cứ: 45 tên trong tab **Lớp**, phạm vi console/SQLite của tab **Bà
 | `DocumentService` | Dịch vụ | services/document_service.py |
 | `Session` | Thực thể | entities/multiuser.py |
 | `Role` | Thực thể | services/access_service.py: ROLES (bảng cấu hình; chưa cần class riêng) |
-| `Permission` | Thực thể | services/access_service.py: tập quyền chuỗi (không thêm enum chỉ để trùng số lớp) |
+| `Permission` | Thực thể | services/access_service.py: Permission (StrEnum) gồm 7 quyền, có OWN_KEYS |
 | `KeyVersion` | Thực thể | entities/multiuser.py |
 | `DocumentPayload` | Thực thể | entities/multiuser.py: Document; business/signing/document_payload.py: codec |
 | `DocumentEnvelope` | Thực thể | business/signing/document_payload.py + transfer.envelope BLOB, không tách class giữ thêm bản rõ |
@@ -48,9 +48,14 @@ Căn cứ: 45 tên trong tab **Lớp**, phạm vi console/SQLite của tab **Bà
 | `SqliteAccountRepository` | Hạ tầng | infrastructure/account_repository.py |
 | `IDocumentRepository` | Hạ tầng | infrastructure/document_repository.py |
 | `SqliteDocumentRepository` | Hạ tầng | infrastructure/document_repository.py |
-| `IMessageObserver` | Dịch vụ | callback của SecureMessenger.subscribe / AuditLogger.subscribe, không có Protocol tên riêng |
+| `IMessageObserver` | Dịch vụ | services/exchange_audit.py, bộ đệm _Operation.on_message_processed |
+| `CryptoContextFactory` | Dịch vụ | services/crypto_context_factory.py |
+| `SqliteUnitOfWork` | Hạ tầng | infrastructure/exchange_database.py |
+| `IPrivateKeyReader` | Hạ tầng | infrastructure/versioned_keys.py |
+| `ChaCha20Cipher` | Nghiệp vụ | business/crypto/chacha20_cipher.py |
+| `ExchangeDesktop` | Giao diện | ui/exchange_desktop.py |
 
-Các thành phần thêm để hiện thực đúng trách nhiệm: Exchange ghép adapter; ExchangeDatabase đảm bảo giao dịch SQLite; IVersionedKeyRepository/SqliteVersionedKeyRepository lưu khóa theo phiên bản; VerificationKey giúp mã hóa chỉ với DER; ExchangeAudit và AuditEntry phục vụ nhật ký đa người dùng. `_BoundKey` là adapter nội bộ của DocumentService, không phải thực thể nghiệp vụ. Không thêm class rỗng để khớp số.
+`Exchange` ghép các dịch vụ. `SqliteVersionedKeyRepository` lưu khóa theo phiên bản. `VerificationKey` chỉ chứa thông tin công khai. `ExchangeAudit` ghi nhật ký. `BoundKey` chỉ cung cấp cặp khóa đã được phép dùng cho lượt ký. `InboxEntry` giới hạn danh sách nhận ở mã giao dịch, người gửi và thời điểm.
 
 | Quan hệ UML | Ví dụ code | Căn cứ |
 |---|---|---|
