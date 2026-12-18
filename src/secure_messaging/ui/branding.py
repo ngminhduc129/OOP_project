@@ -1,7 +1,6 @@
-from pathlib import Path
 import sys
 import tkinter as tk
-
+from pathlib import Path
 
 ASSETS = Path(__file__).with_name("assets")
 

@@ -27,6 +27,7 @@ from secure_messaging.business.crypto._key_io import load_private_key, load_publ
 from secure_messaging.business.crypto.aes_cipher import NONCE_SIZE, TAG_SIZE, AesCipher
 from secure_messaging.business.crypto.cipher_base import CipherBase
 from secure_messaging.entities.cipher_type import CipherType
+from secure_messaging.entities.keys import VerificationKey
 from secure_messaging.infrastructure.exceptions import CryptoException
 
 P256_CURVE_NAME = "secp256r1"
@@ -44,6 +45,14 @@ class EccCipher(CipherBase):
         super().__init__(CipherType.ECC)
         self._curve = curve if curve is not None else EllipticCurve.named("P-256")
 
+        if isinstance(key_pair, VerificationKey):
+            key = load_public_key(key_pair.export())
+            if not isinstance(key, ec.EllipticCurvePublicKey) or key.curve.name != P256_CURVE_NAME:
+                raise CryptoException("Cần khóa công khai ECC P-256.")
+            numbers = key.public_numbers()
+            self._curve.validate_public_key(ECPoint(numbers.x, numbers.y))
+            self._key_pair, self._public_key, self._private_key = None, key, None
+            return
         try:
             public_material = key_pair.public.export()
             private_material = key_pair.private._get_material()
@@ -103,6 +112,8 @@ class EccCipher(CipherBase):
 
     def do_decrypt(self, ciphertext: bytes) -> bytes:
         """Kiểm tra điểm tạm, ECDH lại, dẫn xuất khóa AES và giải mã (QT11)."""
+        if self._private_key is None:
+            raise CryptoException("Giải mã ECIES cần khóa riêng.")
         ephemeral_bytes = ciphertext[:UNCOMPRESSED_POINT_SIZE]
         body = ciphertext[UNCOMPRESSED_POINT_SIZE:]
 

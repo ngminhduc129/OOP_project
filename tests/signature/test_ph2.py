@@ -1,12 +1,13 @@
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
+
 import pytest
 from cryptography.hazmat.primitives.asymmetric import ec
 
-from secure_messaging.business.signing.signers import HashService, EcdsaSigner, RsaSigner
-from secure_messaging.entities.keys import KeyPair
-from secure_messaging.entities.identity import User
+from secure_messaging.business.signing.signers import EcdsaSigner, HashService, RsaSigner
 from secure_messaging.entities.cipher_type import CipherType
+from secure_messaging.entities.identity import User
+from secure_messaging.entities.keys import KeyPair
 from secure_messaging.infrastructure.exceptions import CryptoException
 from secure_messaging.infrastructure.key_errors import KeyExpiredException, KeyRevokedException
 from secure_messaging.infrastructure.repositories import FileKeyRepository, InMemoryKeyRepository
@@ -152,7 +153,7 @@ def test_tc26_sha():
 
 
 def test_tc28_expiry(keys):
-    past = datetime.now(timezone.utc) - timedelta(days=2)
+    past = datetime.now(UTC) - timedelta(days=2)
     pair = KeyPair.from_private(ec.generate_private_key(ec.SECP256R1()), past, past + timedelta(days=1))
     keys.save("alice", pair)
     messenger = SecureMessenger(keys, User("alice"))

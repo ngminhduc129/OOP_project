@@ -263,8 +263,8 @@ class Desktop:
         sig = self.msg.sign(data, owner)
         self.public_keys[owner] = public
         self.verify_material.set(b64encode(public.export()).decode())
-        encoded = json.dumps(dict(value=sig.to_base64(), signer_id=owner,
-                             algorithm=sig.algorithm, created_at=sig.created_at.isoformat()), indent=2)
+        encoded = json.dumps({"value": sig.to_base64(), "signer_id": owner,
+                             "algorithm": sig.algorithm, "created_at": sig.created_at.isoformat()}, indent=2)
         self.signed_output.configure(state="normal")
         self.put(self.signed_output, encoded)
         self.signed_output.configure(state="disabled")
@@ -280,7 +280,7 @@ class Desktop:
             sig = DigitalSignature(b64decode(raw["value"], validate=True), raw["signer_id"],
                                    raw["algorithm"], datetime.fromisoformat(raw["created_at"]))
             if not isinstance(sig.signer_id, str):
-                raise ValueError()
+                raise TypeError("signer_id must be a string")
         except (KeyError, TypeError, ValueError) as exc:
             raise ValueError("Chữ ký JSON không hợp lệ.") from exc
         material = self.verify_material.get().strip()

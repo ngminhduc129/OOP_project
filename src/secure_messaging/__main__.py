@@ -1,13 +1,13 @@
 import argparse
-from getpass import getpass, getuser
-from secure_messaging.entities.identity import User
-from secure_messaging.infrastructure.repositories import FileKeyRepository
+
 from secure_messaging.infrastructure.exceptions import CryptoException
+from secure_messaging.infrastructure.repositories import FileKeyRepository
 from secure_messaging.services.audit import AuditLogger
 from secure_messaging.services.config import AppConfig
+from secure_messaging.services.exchange import Exchange
 from secure_messaging.services.key_service import KeyService
 from secure_messaging.services.messenger import SecureMessenger
-from secure_messaging.ui.console import ConsoleMenu
+from secure_messaging.ui.exchange_console import ExchangeConsole
 
 
 def services(config, user, password):
@@ -52,21 +52,40 @@ def run_desktop(root, config):
 
 def main():
     parser = argparse.ArgumentParser(description="CryptoLab")
-    parser.add_argument("--console", action="store_true", help="Dùng menu bàn phím")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--desktop", action="store_true", help="Giao diện trao đổi tài liệu")
+    modes.add_argument("--demo", action="store_true", help="Mở ba cửa sổ mẫu riêng biệt")
+    modes.add_argument("--console", action="store_true", help="Menu nhiều tài khoản (mặc định)")
+    modes.add_argument(
+        "--legacy-demo", action="store_true", help="Giao diện mẫu cũ, không phải đăng nhập thật"
+    )
+    modes.add_argument(
+        "--init-admin", action="store_true", help="Khởi tạo quản trị viên trên CSDL trống"
+    )
+    parser.add_argument(
+        "--db", default="data/exchange.sqlite3", help="Đường dẫn CSDL trao đổi cục bộ"
+    )
     args = parser.parse_args()
     try:
-        config = AppConfig().load()
-        if not args.console:
-            import tkinter as tk
-            from secure_messaging.ui.branding import configure_taskbar
-            configure_taskbar()
-            run_desktop(tk.Tk(), config)
+        if args.desktop or args.demo:
+            from secure_messaging.ui.exchange_app import launch
+
+            launch(args.db, demo=args.demo)
             return
-        name = getuser()
-        user = User(name, "admin" if name in config.get("admins") else "user")
-        session = services(config, user, lambda: getpass("Mật khẩu kho khóa: ").encode())
-        ConsoleMenu(*session, user, config).run()
-    except CryptoException as exc:
+        if args.legacy_demo:
+            import tkinter as tk
+
+            from secure_messaging.ui.branding import configure_taskbar
+
+            configure_taskbar()
+            run_desktop(tk.Tk(), AppConfig().load())
+            return
+        console = ExchangeConsole(Exchange(args.db))
+        if args.init_admin:
+            console.bootstrap_admin()
+        else:
+            console.run()
+    except (CryptoException, PermissionError, OSError) as exc:
         raise SystemExit(str(exc)) from exc
     except (KeyboardInterrupt, EOFError):
         return

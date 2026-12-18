@@ -1,6 +1,7 @@
 from base64 import b64encode
 from dataclasses import dataclass
 from datetime import datetime
+
 from secure_messaging.infrastructure.exceptions import CryptoException
 
 

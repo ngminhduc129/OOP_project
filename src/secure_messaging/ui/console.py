@@ -1,11 +1,11 @@
-from base64 import b64encode, b64decode
+import json
+from base64 import b64decode, b64encode
 from datetime import datetime
 from getpass import getpass
-import json
 
-from secure_messaging.business.signing.signers import RsaSigner, EcdsaSigner
-from secure_messaging.entities.identity import DigitalSignature
+from secure_messaging.business.signing.signers import EcdsaSigner, RsaSigner
 from secure_messaging.entities.cipher_type import CipherType
+from secure_messaging.entities.identity import DigitalSignature
 from secure_messaging.infrastructure.exceptions import CryptoException
 from secure_messaging.services.cipher_factory import CipherFactory
 
@@ -49,8 +49,8 @@ class ConsoleMenu:
         public = self._keys.get(self._user.name).public
         self._messenger.set_signer(RsaSigner() if public.algorithm == "RSA" else EcdsaSigner())
         sig = self._messenger.sign(input("Văn bản: ").encode(), self._user.name)
-        print(json.dumps(dict(value=sig.to_base64(), signer_id=sig.signer_id,
-                              algorithm=sig.algorithm, created_at=sig.created_at.isoformat())))
+        print(json.dumps({"value": sig.to_base64(), "signer_id": sig.signer_id,
+                              "algorithm": sig.algorithm, "created_at": sig.created_at.isoformat()}))
 
     def handle_verify(self):
         data = input("Văn bản: ").encode()

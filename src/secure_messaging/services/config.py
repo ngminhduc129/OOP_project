@@ -1,10 +1,12 @@
 import json
 from pathlib import Path
+from typing import ClassVar
+
 from secure_messaging.infrastructure.exceptions import CryptoException
 
 
 class AppConfig:
-    _defaults = dict(key_size=2048, key_dir="data/keys", audit_path="data/audit.jsonl", admins=[])
+    _defaults: ClassVar[dict[str, object]] = {"key_size": 2048, "key_dir": "data/keys", "audit_path": "data/audit.jsonl", "admins": []}
 
     def __init__(self, path="config.json"):
         self._path = Path(path)

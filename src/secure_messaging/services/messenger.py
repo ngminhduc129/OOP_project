@@ -1,6 +1,7 @@
-from datetime import datetime, timezone
-from secure_messaging.entities.identity import DigitalSignature
+from datetime import UTC, datetime
+
 from secure_messaging.business.signing.signers import HashService
+from secure_messaging.entities.identity import DigitalSignature
 from secure_messaging.infrastructure.exceptions import CryptoException
 from secure_messaging.infrastructure.key_errors import KeyRevokedException
 
@@ -31,8 +32,13 @@ class SecureMessenger:
             reason = "Key revoked"
             raise
         finally:
-            event = dict(time=datetime.now(timezone.utc).isoformat(), user=self._user.name,
-                         action=action, algorithm=algorithm, result=result)
+            event = {
+                "time": datetime.now(UTC).isoformat(),
+                "user": self._user.name,
+                "action": action,
+                "algorithm": algorithm,
+                "result": result,
+            }
             if reason:
                 event["reason"] = reason
             for observe in self._observers:
@@ -41,27 +47,40 @@ class SecureMessenger:
     def send(self, data):
         if self._cipher is None:
             raise CryptoException("Select a cipher")
-        return self._operation("encrypt", self._cipher.cipher_type.value, lambda: self._cipher.encrypt(data))
+        return self._operation(
+            "encrypt", self._cipher.cipher_type.value, lambda: self._cipher.encrypt(data)
+        )
 
     def receive(self, data):
         if self._cipher is None:
             raise CryptoException("Select a cipher")
-        return self._operation("decrypt", self._cipher.cipher_type.value, lambda: self._cipher.decrypt(data))
+        return self._operation(
+            "decrypt", self._cipher.cipher_type.value, lambda: self._cipher.decrypt(data)
+        )
 
     def sign(self, data, owner, algorithm=None):
         signer = self._signer
         if signer is None or algorithm not in (None, signer.algorithm):
             raise CryptoException("Select the matching signer")
+
         def perform():
             pair = self._keys.ensure_usable(owner)
-            value = signer.sign(HashService.sha256(data), pair.private)
-            return DigitalSignature(value, owner, signer.algorithm, datetime.now(timezone.utc))
+            value = signer.sign(HashService.digest(data, signer.hash_algorithm), pair.private)
+            return DigitalSignature(value, owner, signer.algorithm, datetime.now(UTC))
+
         return self._operation("sign", signer.algorithm, perform)
 
     def verify(self, data, signature, public):
         signer = self._signer
         if signer is None:
             raise CryptoException("Select a signer")
-        return self._operation("verify", signer.algorithm, lambda: signature.algorithm == signer.algorithm
-                               and signer.verify(HashService.sha256(data), signature.value, public))
-
+        return self._operation(
+            "verify",
+            signer.algorithm,
+            lambda: (
+                signature.algorithm == signer.algorithm
+                and signer.verify(
+                    HashService.digest(data, signer.hash_algorithm), signature.value, public
+                )
+            ),
+        )

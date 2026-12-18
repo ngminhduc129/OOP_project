@@ -23,6 +23,7 @@ from secure_messaging.business.crypto._key_io import load_private_key, load_publ
 from secure_messaging.business.crypto.aes_cipher import NONCE_SIZE, TAG_SIZE, AesCipher
 from secure_messaging.business.crypto.cipher_base import CipherBase
 from secure_messaging.entities.cipher_type import CipherType
+from secure_messaging.entities.keys import VerificationKey
 from secure_messaging.infrastructure.exceptions import CryptoException
 
 MIN_RSA_KEY_BITS = 2048
@@ -36,6 +37,12 @@ class RsaCipher(CipherBase):
 
     def __init__(self, key_pair: Any) -> None:
         super().__init__(CipherType.RSA)
+        if isinstance(key_pair, VerificationKey):
+            key = load_public_key(key_pair.export())
+            if not isinstance(key, rsa.RSAPublicKey) or key.key_size < MIN_RSA_KEY_BITS:
+                raise CryptoException("Cần khóa công khai RSA hợp lệ.")
+            self._key_pair, self._public_key, self._private_key = None, key, None
+            return
         try:
             public_material = key_pair.public.export()
             private_material = key_pair.private._get_material()
@@ -80,6 +87,8 @@ class RsaCipher(CipherBase):
     def do_decrypt(self, ciphertext: bytes) -> bytes:
         """Kiểm tra định dạng, giải bọc khóa AES rồi giải mã AES-GCM (QT11)."""
         wrapped_length = int.from_bytes(ciphertext[:WRAPPED_LENGTH_SIZE], "big")
+        if self._private_key is None:
+            raise CryptoException("Giải mã RSA cần khóa riêng.")
         expected_length = self._private_key.key_size // 8
         if wrapped_length != expected_length:
             raise CryptoException("Định dạng bản mã RSA hybrid không hợp lệ - QT11")
@@ -109,4 +118,4 @@ class RsaCipher(CipherBase):
         return AesCipher(aes_key).decrypt(body)
 
     def _min_ciphertext_length(self) -> int:
-        return WRAPPED_LENGTH_SIZE + self._private_key.key_size // 8 + NONCE_SIZE + TAG_SIZE
+        return WRAPPED_LENGTH_SIZE + self._public_key.key_size // 8 + NONCE_SIZE + TAG_SIZE
