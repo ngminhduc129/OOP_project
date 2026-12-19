@@ -4,66 +4,27 @@ import tkinter as tk
 from datetime import datetime
 from tkinter import ttk
 
-INK = "#153832"
-MUTED = "#4f6962"
-NAV = "#103a32"
-GREEN = "#0c7056"
-MINT = "#e0f4e9"
-PAPER = "#f2f6f3"
-WHITE = "#ffffff"
-EDGE = "#d4e2db"
-RED = "#a62329"
-AMBER = "#944900"
-FONT = "Segoe UI"
+from secure_messaging.ui import theme
+from secure_messaging.ui.components import AutoScrollbar, LabeledEntry, symbol_icon
+from secure_messaging.ui.win_ime import bind_composition_font
+
+INK, MUTED, NAV, GREEN = theme.INK, theme.MUTED, theme.NAV, theme.GREEN
+MINT, PAPER, WHITE, EDGE = theme.MINT, theme.PAPER, theme.WHITE, theme.EDGE
+RED, AMBER, FONT = theme.LEGACY_RED, theme.AMBER, theme.FONT
 
 
 def local_time(stamp):
     return datetime.fromisoformat(stamp).astimezone().strftime("%d/%m/%Y %H:%M:%S")
 
 
-def configure(root):
-    style = ttk.Style(root)
-    style.theme_use("clam")
-    root.option_add("*Font", (FONT, 10))
-    root.option_add("*TCombobox*Listbox.font", (FONT, 10))
-    style.configure(".", font=(FONT, 10), foreground=INK, background=WHITE)
-    for kind in ("TEntry", "TCombobox"):
-        style.configure(
-            kind,
-            padding=7,
-            fieldbackground=WHITE,
-            bordercolor=EDGE,
-            lightcolor=WHITE,
-            darkcolor=WHITE,
-            arrowcolor=GREEN,
-        )
-        style.map(kind, bordercolor=[("focus", GREEN)], fieldbackground=[("readonly", WHITE)])
-    style.configure(
-        "Treeview",
-        rowheight=34,
-        borderwidth=0,
-        fieldbackground=WHITE,
-        background=WHITE,
-        foreground=INK,
-    )
-    style.configure(
-        "Treeview.Heading",
-        font=(FONT, 10, "bold"),
-        background="#e6f0ea",
-        foreground=NAV,
-        relief="flat",
-        padding=(5, 8),
-    )
-    style.map("Treeview", background=[("selected", GREEN)], foreground=[("selected", WHITE)])
-    style.configure("TCheckbutton", background=WHITE)
-    style.configure("TRadiobutton", background=WHITE)
+configure = theme.apply_theme
 
 
-def label(parent, text, size=10, color=INK, bold=False, **opts):
+def label(parent, text, size=theme.SMALL, color=INK, bold=False, **opts):
     return tk.Label(
         parent,
         text=text,
-        font=(FONT, size, "bold" if bold else "normal"),
+        font=theme.face(size, bold=bold),
         anchor="w",
         justify="left",
         bg=parent["bg"],
@@ -73,10 +34,10 @@ def label(parent, text, size=10, color=INK, bold=False, **opts):
     )
 
 
-def paragraph(parent, text, color=MUTED, size=10, bold=False, pady=(0, 8)):
+def paragraph(parent, text, color=MUTED, size=theme.SMALL, bold=False, pady=(0, theme.S8)):
     widget = label(parent, text, size, color, bold, wraplength=320)
     widget.pack(fill="x", pady=pady)
-    widget.bind("<Configure>", lambda e: widget.configure(wraplength=max(100, e.width - 6)))
+    widget.bind("<Configure>", lambda e: widget.configure(wraplength=max(100, e.width - theme.S8)))
     return widget
 
 
@@ -96,6 +57,7 @@ def button(parent, title, command, *, primary=False, danger=False):
         fg=WHITE if danger or primary else NAV,
         bd=0,
         relief="flat",
+        highlightthickness=0,
         activebackground=INK,
         activeforeground=WHITE,
         padx=12,
@@ -105,50 +67,119 @@ def button(parent, title, command, *, primary=False, danger=False):
     )
 
 
+def surface(parent, *, title="", expand=False, pady=(0, theme.S12)):
+    """A content group with the same spacing and border across desktop pages."""
+    frame = tk.Frame(
+        parent,
+        bg=theme.CARD,
+        padx=theme.S12,
+        pady=theme.S8,
+        highlightthickness=1,
+        highlightbackground=EDGE,
+        highlightcolor=EDGE,
+    )
+    frame.pack(fill="both" if expand else "x", expand=expand, pady=pady)
+    if title:
+        label(frame, title, theme.SUBHEAD, INK, True).pack(fill="x", pady=(0, theme.S4))
+    return frame
+
+
+class SummaryCard:
+    """Page header with an icon and optional presentation-only facts."""
+    def __init__(self, parent, icon, title, detail="", facts=()):
+        self.panel = theme.Card(parent)
+        self.panel.pack(fill="x", pady=(0, theme.S12))
+        body = self.panel.body
+        header = line(body)
+        tint = tk.Frame(header, bg=theme.MINT, padx=theme.S8, pady=theme.S8)
+        tint.pack(side="left", padx=(0, theme.S12))
+        symbol_icon(tint, icon, size=theme.S24, fg=theme.GREEN).pack()
+        info = tk.Frame(header, bg=theme.CARD)
+        info.pack(side="left", fill="x", expand=True)
+        label(info, title, theme.SUBHEAD, INK, True).pack(fill="x")
+        if detail:
+            paragraph(info, detail, pady=(theme.S4, 0))
+        self.values = {}
+        if facts:
+            row = line(body, (theme.S8, 0))
+            for index, (name, value) in enumerate(facts):
+                row.columnconfigure(index, weight=1, uniform="summary")
+                cell = tk.Frame(row, bg=theme.HEADING_BG, padx=theme.S8, pady=theme.S4)
+                cell.grid(row=0, column=index, sticky="nsew", padx=(0, theme.S4 if index < len(facts)-1 else 0))
+                caption = paragraph(cell, name, size=theme.SMALL, pady=(0, theme.S4))
+                value_label = paragraph(cell, value, INK, theme.SMALL, True, pady=0)
+                for widget in (caption, value_label):
+                    widget.bind("<Configure>", self._wrap)
+                self.values[name] = value_label
+
+    @staticmethod
+    def _wrap(event):
+        width = max(30, event.width - 2)
+        if int(event.widget.cget("wraplength")) != width:
+            event.widget.configure(wraplength=width)
+
+    def set(self, name, value):
+        self.values[name].configure(text=value)
+
+
+def combobox(parent, **options):
+    control = ttk.Combobox(parent, font=theme.FONTS["entry"], **options)
+    if options.get("state") != "readonly":
+        bind_composition_font(control)
+    return control
+
+
 def field(parent, title, *, secret=False, initial="", options=None, readonly=False):
-    label(parent, title, 10, MUTED, True).pack(fill="x", pady=(6, 4))
-    value = tk.StringVar(parent, value=initial)
     if options is None:
-        control = ttk.Entry(parent, textvariable=value, show="•" if secret else "", width=15)
-    else:
-        control = ttk.Combobox(
-            parent,
-            values=options,
-            textvariable=value,
-            width=14,
-            state="readonly" if readonly else "normal",
-        )
-    control.pack(fill="x", pady=(0, 5))
+        control = LabeledEntry(parent, title, secret=secret, initial=initial)
+        control.pack(fill="x", pady=(0, theme.S4))
+        return control.value
+    label(parent, title, theme.SMALL, MUTED, True).pack(fill="x", pady=(theme.S8, theme.S4))
+    value = tk.StringVar(parent, value=initial)
+    control = combobox(
+        parent,
+        values=options,
+        textvariable=value,
+        width=14,
+        state="readonly" if readonly else "normal",
+    )
+    control.pack(fill="x", pady=(0, theme.S4))
     return value
 
 
 def editor(parent, height=5):
     panel = tk.Frame(parent, bg=WHITE, highlightthickness=1, highlightbackground=EDGE)
-    panel.pack(fill="both", expand=True, pady=(6, 10))
+    panel.pack(fill="both", expand=True, pady=(theme.S4, theme.S8))
     box = tk.Text(
         panel,
-        font=(FONT, 11),
+        font=theme.FONTS["entry"],
         bg=WHITE,
         fg=INK,
         insertbackground=GREEN,
-        padx=10,
-        pady=8,
+        selectbackground=MINT,
+        selectforeground=INK,
+        padx=theme.S12,
+        pady=theme.S8,
         width=15,
         height=height,
         bd=0,
+        highlightthickness=0,
         wrap="word",
     )
-    bar = ttk.Scrollbar(panel, command=box.yview)
-    box.configure(yscrollcommand=bar.set)
-    bar.pack(side="right", fill="y")
+    bind_composition_font(box)
+    theme.bind_keyboard_focus(box, border=EDGE)
+    gutter = tk.Frame(panel, bg=WHITE, width=theme.S8)
+    gutter.pack(side="right", fill="y")
     box.pack(fill="both", expand=True)
+    bar = AutoScrollbar(gutter, box.yview)
+    box.configure(yscrollcommand=bar.set)
     return box
 
 
 class Table:
     def __init__(self, parent, columns, empty, height=5):
-        frame = tk.Frame(parent, bg=WHITE)
-        frame.pack(fill="both", expand=True, pady=(8, 6))
+        frame = tk.Frame(parent, bg=theme.CARD)
+        frame.pack(fill="both", expand=True, pady=(theme.S8, theme.S4))
         frame.columnconfigure(0, weight=1)
         frame.rowconfigure(0, weight=1)
         ids = [str(n) for n in range(len(columns))]
@@ -158,12 +189,14 @@ class Table:
         for key, (name, width) in zip(ids, columns):
             self.view.heading(key, text=name, anchor="w")
             self.view.column(key, width=width, minwidth=width, anchor="w")
-        ybar = ttk.Scrollbar(frame, command=self.view.yview)
-        xbar = ttk.Scrollbar(frame, orient="horizontal", command=self.view.xview)
-        self.view.configure(yscrollcommand=ybar.set, xscrollcommand=xbar.set)
         self.view.grid(row=0, column=0, sticky="nsew")
-        ybar.grid(row=0, column=1, sticky="ns")
-        xbar.grid(row=1, column=0, sticky="ew")
+        y_gutter = tk.Frame(frame, bg=WHITE, width=theme.S8)
+        x_gutter = tk.Frame(frame, bg=WHITE, height=theme.S8)
+        y_gutter.grid(row=0, column=1, sticky="ns")
+        x_gutter.grid(row=1, column=0, sticky="ew")
+        self.ybar = AutoScrollbar(y_gutter, self.view.yview)
+        self.xbar = AutoScrollbar(x_gutter, self.view.xview, orient="horizontal")
+        self.view.configure(yscrollcommand=self.ybar.set, xscrollcommand=self.xbar.set)
         self.empty = label(frame, empty, 10, MUTED, wraplength=240)
         self.empty.configure(anchor="center", justify="center")
         self.view.tag_configure("error", foreground=RED)

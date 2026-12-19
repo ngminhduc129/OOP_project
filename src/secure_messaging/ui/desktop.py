@@ -149,7 +149,7 @@ class Desktop:
     def editor(self, parent):
         box = tk.Text(parent, width=14, height=5, wrap="word", undo=True, bg="#fafcf9",
                       fg=INK, font=(FONT, 11), padx=9, pady=9, bd=0,
-                      highlightthickness=1, highlightbackground=EDGE, highlightcolor=TEAL)
+                      highlightthickness=1, highlightbackground=EDGE, highlightcolor=EDGE)
         box.pack(fill="both", expand=True, pady=(10, 0))
         return box
 

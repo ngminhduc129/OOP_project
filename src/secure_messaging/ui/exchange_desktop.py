@@ -2,10 +2,18 @@
 
 import tkinter as tk
 from datetime import datetime
-from tkinter import messagebox, simpledialog, ttk
+from tkinter import messagebox, simpledialog
 
 from secure_messaging.entities.multiuser import Transfer
 from secure_messaging.infrastructure.exceptions import CryptoException
+from secure_messaging.ui import theme
+from secure_messaging.ui.components import (
+    DangerButton,
+    OverviewShortcut,
+    PrimaryButton,
+    SecondaryButton,
+    SubtleActionButton,
+)
 from secure_messaging.ui.exchange_admin import ROLE_NAMES, AdminPages
 from secure_messaging.ui.exchange_documents import DocumentPages
 from secure_messaging.ui.exchange_navigation import Navigation, ScrollArea
@@ -14,16 +22,17 @@ from secure_messaging.ui.exchange_widgets import (
     AMBER,
     GREEN,
     INK,
-    MINT,
     PAPER,
     RED,
+    SummaryCard,
     Table,
-    button,
+    combobox,
     field,
     label,
     line,
     local_time,
     paragraph,
+    surface,
 )
 
 PAGES = {
@@ -68,6 +77,9 @@ class ExchangeDesktop:
         self.pending_sync = False
         self.refresh = None
         self.compact = None
+        self.closed = False
+        self._bindings = []
+        self._scheduled = set()
         docs, admin = DocumentPages(self), AdminPages(self)
         self.tools = ToolPages(self)
         self.builders = {
@@ -95,29 +107,57 @@ class ExchangeDesktop:
             if (not permission or permission in grants) and not (key == "password" and self.sample)
         }
         top.title(f"CryptoLab · {self.account.name}" + (" · Demo" if self.sample else ""))
-        top.minsize(390, 565)
+        top.minsize(*(462, 475) if top is app.root else (390, 565))
         top.configure(bg=PAPER)
-        top.protocol("WM_DELETE_WINDOW", self.logout)
+        top.protocol("WM_DELETE_WINDOW", lambda: self.logout(close_app=top is app.root))
         top.columnconfigure(1, weight=1)
         top.rowconfigure(1, weight=1)
         self.navigation = Navigation(self)
-        self.main = tk.Frame(top, bg=PAPER, padx=16, pady=12)
+        self.main = tk.Frame(top, bg=PAPER, padx=theme.S16, pady=theme.S16)
         self.main.grid(row=1, column=1, sticky="nsew")
-        toolbar = line(self.main, (0, 10))
-        self.title = label(toolbar, "", 19, INK, True)
+        toolbar = line(self.main, (0, theme.S12))
+        self.title = label(toolbar, "", 20, INK, True)
         self.title.pack(side="left")
-        self.reload = button(toolbar, "Làm mới", self.reload_page)
+        self.reload = SecondaryButton(toolbar, "Làm mới", self.reload_page)
+        tk.Frame(self.main, bg=theme.BORDER, height=1).pack(fill="x", pady=(0, theme.S8))
         self.status = label(self.main, "", 10, GREEN, True, wraplength=335)
         self.status.pack(side="bottom", fill="x", pady=(7, 0))
         self.status.bind(
             "<Configure>", lambda e: self.status.configure(wraplength=max(250, e.width - 5))
         )
-        self.area = ScrollArea(self.main, padx=14, pady=12)
+        self.area = ScrollArea(self.main, padx=theme.S12, pady=theme.S12)
         self.body = self.area.panel
-        top.bind("<MouseWheel>", self.area.wheel, add="+")
-        top.bind("<Configure>", self.resize)
-        self.layout(self.sample)
-        top.after(5000, self.check_session)
+        self.bind_window("<MouseWheel>", self.area.wheel)
+        self.bind_window("<Configure>", self.resize)
+        self.layout(self.sample or (top.winfo_ismapped() and top.winfo_width() < 800))
+        self.defer(self.check_session, delay=5000)
+
+    def bind_window(self, sequence, callback):
+        binding = self.top.bind(sequence, callback, add="+")
+        self._bindings.append((sequence, binding))
+
+    def defer(self, callback, *, delay=None):
+        if self.closed:
+            return
+
+        def run():
+            self._scheduled.discard(token)
+            if not self.closed:
+                callback()
+
+        token = self.top.after_idle(run) if delay is None else self.top.after(delay, run)
+        self._scheduled.add(token)
+
+    def dispose(self):
+        self.closed = True
+        for token in self._scheduled:
+            self.top.after_cancel(token)
+        self._scheduled.clear()
+        for sequence, binding in self._bindings:
+            self.top.unbind(sequence, binding)
+        self._bindings.clear()
+        self.secret = None
+        self.token = None
 
     def resize(self, event):
         if event.widget is self.top:
@@ -128,11 +168,11 @@ class ExchangeDesktop:
             return
         self.compact = compact
         self.navigation.layout(compact)
-        self.title.configure(font=("Segoe UI", 16 if compact else 19, "bold"))
+        self.title.configure(font=theme.face(16 if compact else 20, bold=True))
 
     def notice(self, message, color=GREEN):
         self.status.configure(text=message, fg=color)
-        self.top.after_idle(self.area.fit)
+        self.defer(self.area.fit)
 
     def check_session(self):
         if not self.busy:
@@ -143,7 +183,7 @@ class ExchangeDesktop:
                 return
             except CryptoException as exc:
                 self.notice(str(exc), RED)
-        self.top.after(5000, self.check_session)
+        self.defer(self.check_session, delay=5000)
 
     def expired(self):
         self.secret = None
@@ -171,8 +211,9 @@ class ExchangeDesktop:
         except (CryptoException, OSError, ValueError) as exc:
             self.error(exc)
 
-    def action(self, parent, title, callback, **style):
-        return button(parent, title, lambda: self.call(callback), **style)
+    def action(self, parent, title, callback, *, primary=False, danger=False):
+        component = DangerButton if danger else PrimaryButton if primary else SubtleActionButton
+        return component(parent, title, lambda: self.call(callback))
 
     def job(self, task, done, message, *, notify=True):
         if self.busy:
@@ -188,7 +229,7 @@ class ExchangeDesktop:
                 self.app.changed(self)
             if self.pending_sync:
                 self.pending_sync = False
-                self.top.after_idle(self.sync)
+                self.defer(self.sync)
 
         def success(result):
             finish()
@@ -210,13 +251,14 @@ class ExchangeDesktop:
         self.refresh = None
         self.reload.pack_forget()
         self.navigation.select(page)
-        self.title.configure(text=self.menu[page])
+        self.title.configure(text="Tạo chữ ký" if page == "sign" else self.menu[page])
+        self.area.set_themed(page == "sign")
         self.area.canvas.yview_moveto(0)
         self.notice("")
         for child in self.body.winfo_children():
             child.destroy()
         self.call(self.builders[page])
-        self.top.after_idle(self.area.fit)
+        self.defer(self.area.fit)
         if self.refresh:
             self.reload.pack(side="right")
 
@@ -246,7 +288,7 @@ class ExchangeDesktop:
         }:
             self.reload_page()
 
-    def logout(self):
+    def logout(self, *, close_app=False):
         if self.busy:
             self.top.bell()
             return
@@ -259,47 +301,79 @@ class ExchangeDesktop:
             self.error(exc)
             return
         self.secret = None
-        self.app.remove(self)
+        self.app.remove(self, close_app=close_app)
 
     def home(self):
         panel = self.body
-        paragraph(panel, f"Xin chào, {self.account.name}", INK, 16, True)
+        paragraph(panel, f"Xin chào, {self.account.name}", INK, 26, True, pady=(0, theme.S4))
         paragraph(
             panel,
-            f"@{self.account.id}   ·   "
+            f"@{self.account.id}  ·  "
             + ", ".join(ROLE_NAMES[r] for r in sorted(self.account.roles)),
+            pady=(0, theme.S16),
         )
-        state = paragraph(panel, "", GREEN, 11, True)
-        stats = line(panel, (4, 14))
+        top_action = tk.Frame(panel, bg=panel.cget("bg"))
+        if "send" in self.menu:
+            PrimaryButton(top_action, "Gửi tài liệu", lambda: self.show("send")).pack(anchor="w")
+        state_card = theme.Card(panel)
+        state_card.pack(fill="x", pady=(0, theme.S12))
+        avatar = tk.Label(
+            state_card.body, text=self.account.name[:1].upper(), font=theme.face(19, bold=True),
+            fg=theme.GREEN, bg=theme.MINT, width=3, pady=theme.S8,
+        )
+        avatar.pack(side="left", padx=(0, theme.S12))
+        key_detail = tk.Frame(state_card.body, bg=theme.CARD)
+        key_detail.pack(side="left", fill="x", expand=True)
+        key_heading = line(key_detail, theme.S4)
+        label(key_heading, "Khóa đang dùng", theme.SUBHEAD, INK, True).pack(side="left")
+        badge = tk.Label(key_heading, font=theme.FONTS["nav_bold"], bg=theme.MINT, fg=theme.GREEN,
+                         padx=theme.S8, pady=2)
+        badge.pack(side="left", padx=theme.S8)
+        state = paragraph(key_detail, "", GREEN, 11, pady=(0, 0))
+        shortcuts = line(panel, (0, theme.S16))
+        links = []
+        for key, title, detail in (
+            ("inbox", "Hộp thư đến", "Xem tài liệu đã nhận"),
+            ("sign", "Ký số", "Tạo chữ ký cho tài liệu"),
+            ("verify", "Xác minh", "Kiểm tra chữ ký số"),
+        ):
+            if key in self.menu:
+                tile = tk.Frame(shortcuts, bg=theme.SHADOW, padx=1, pady=2)
+                OverviewShortcut(tile, title, detail, key, lambda name=key: self.show(name)).pack(fill="x")
+                links.append(tile)
+        def arrange_shortcuts(event):
+            wide = (event.width if event else panel.winfo_width()) >= 600
+            for index, control in enumerate(links):
+                shortcuts.columnconfigure(index, weight=int(wide or index == 0), uniform="shortcut")
+                control.grid(
+                    row=0 if wide else index,
+                    column=index if wide else 0,
+                    sticky="ew",
+                    padx=(0, theme.S8 if wide and index < len(links) - 1 else 0),
+                    pady=(0, theme.S4 if not wide else 0),
+                )
+        shortcuts.bind("<Configure>", arrange_shortcuts, add="+")
+        arrange_shortcuts(None)
+        stats = line(panel, (0, theme.S16))
         values = []
         for i, title in enumerate(("Đã nhận", "Đã gửi", "Gửi lỗi", "Bản khóa")):
             stats.columnconfigure(i, weight=1, uniform="count")
-            tile = tk.Frame(stats, bg=MINT, pady=7)
-            tile.grid(row=0, column=i, sticky="ew", padx=2)
-            number = label(tile, "", 16, GREEN, True)
-            number.pack()
+            tile = theme.Card(stats, padding=theme.S8, stretch=True)
+            tile.grid(row=0, column=i, sticky="nsew", padx=(0, theme.S8 if i < 3 else 0))
+            label(tile.body, title, theme.SMALL, theme.MUTED).pack(anchor="w")
+            number = label(tile.body, "", 22, INK, True)
+            number.pack(anchor="w", pady=(theme.S4, 0))
             values.append(number)
-            label(tile, title, 9, INK).pack()
-        shortcuts = line(panel, (0, 12))
-        for index, (key, title) in enumerate(
-            (
-                ("send", "Gửi tài liệu"),
-                ("encrypt", "Mã hóa"),
-                ("sign", "Ký số"),
-                ("verify", "Xác minh"),
-            )
-        ):
-            shortcuts.columnconfigure(index % 2, weight=1, uniform="quick")
-            self.action(
-                shortcuts, title, lambda name=key: self.show(name), primary=index == 0
-            ).grid(row=index // 2, column=index % 2, padx=2, pady=2, sticky="ew")
-        label(panel, "Giao dịch gần đây", 11, INK, True).pack(anchor="w")
+        label(panel, "Hoạt động gần đây", 12, INK, True).pack(anchor="w")
+        activity_table = tk.Frame(panel, bg=panel.cget("bg"))
         table = Table(
-            panel,
-            [("Thao tác", 95), ("Tài khoản", 112), ("Thời gian", 160)],
-            "Chưa có tài liệu gửi hoặc nhận.",
-            4,
+            activity_table, [("Thao tác", 95), ("Tài khoản", 112), ("Thời gian", 160)], "", 4
         )
+        empty = theme.Card(panel)
+        label(empty.body, "Chưa có hoạt động", 12, INK, True).pack(anchor="w")
+        paragraph(empty.body, "Tài liệu gửi hoặc nhận sẽ xuất hiện tại đây.", pady=(theme.S4, theme.S8))
+        if "send" in self.menu:
+            PrimaryButton(empty.body, "Gửi tài liệu", lambda: self.show("send")).pack(anchor="w")
 
         def refresh():
             keys = self.exchange.keys.list_own(self.token)
@@ -309,7 +383,10 @@ class ExchangeDesktop:
             for widget, count in zip(values, (len(inbox), success, len(sent) - success, len(keys))):
                 widget.configure(text=count)
             usable = bool(keys and key_state(keys[0]) == "Hiện hành")
-            info = f"{keys[0].algorithm}  ·  {key_state(keys[0])}" if keys else "Chưa có khóa"
+            badge.configure(text=keys[0].algorithm if keys else "Chưa thiết lập",
+                            bg=theme.MINT if usable else theme.WARNING_BG,
+                            fg=theme.GREEN if usable else theme.AMBER)
+            info = key_state(keys[0]) if keys else "Chưa có khóa"
             state.configure(
                 text=info
                 + (
@@ -333,12 +410,22 @@ class ExchangeDesktop:
                     )
                 )
             table.fill(rows, select_first=False)
+            if rows:
+                empty.pack_forget()
+                activity_table.pack(fill="both", expand=True)
+                if "send" in self.menu:
+                    top_action.pack(before=state_card, fill="x", pady=(0, theme.S16))
+            else:
+                top_action.pack_forget()
+                activity_table.pack_forget()
+                empty.pack(fill="x", pady=(theme.S8, 0))
 
         self.refresh = refresh
         refresh()
 
     def profile(self):
-        panel = self.body
+        SummaryCard(self.body, "user", "Hồ sơ CryptoLab", "Xem thông tin đăng nhập và vai trò.")
+        panel = surface(self.body, title="Thông tin cá nhân")
         paragraph(panel, f"{self.account.name}  ·  {self.account.id}", INK, 13, True)
         paragraph(
             panel, "Vai trò  ·  " + ", ".join(ROLE_NAMES[r] for r in sorted(self.account.roles))
@@ -356,11 +443,11 @@ class ExchangeDesktop:
         )
 
     def password(self):
-        panel = self.body
-        paragraph(
-            panel,
-            "Đổi mật khẩu đăng nhập sẽ kết thúc các phiên của bạn. Mật khẩu bảo vệ khóa riêng vẫn được giữ nguyên.",
+        SummaryCard(
+            self.body, "lock", "Bảo vệ tài khoản",
+            "Đổi mật khẩu đăng nhập kết thúc các phiên của bạn; không đổi mật khẩu bảo vệ khóa riêng.",
         )
+        panel = surface(self.body, title="Mật khẩu đăng nhập")
         old = field(panel, "Mật khẩu hiện tại", secret=True)
         new = field(panel, "Mật khẩu mới (8–128 ký tự)", secret=True)
         confirm = field(panel, "Nhập lại mật khẩu mới", secret=True)
@@ -379,14 +466,16 @@ class ExchangeDesktop:
             self.app.remove(self)
             self.app.note.configure(text="Đã đổi mật khẩu. Hãy đăng nhập lại.", fg=GREEN)
 
-        self.action(panel, "Đổi mật khẩu", change, primary=True).pack(fill="x", pady=10)
+        self.action(panel, "Đổi mật khẩu", change, primary=True).pack(fill="x", pady=theme.S8)
 
     def keys(self):
-
-        panel = self.body
-        paragraph(panel, "Chọn thuật toán để tạo hoặc thay khóa. Khóa cũ dùng để mở tài liệu cũ.")
+        SummaryCard(
+            self.body, "key", "Quản lý phiên bản khóa",
+            "Chọn thuật toán để tạo hoặc thay khóa. Khóa cũ dùng để mở tài liệu cũ.",
+        )
+        panel = surface(self.body, title="Khóa của bạn", expand=True)
         row = line(panel)
-        algo = ttk.Combobox(row, values=("RSA", "ECC"), state="readonly", width=8)
+        algo = combobox(row, values=("RSA", "ECC"), state="readonly", width=8)
         algo.set("RSA")
         algo.pack(side="left")
         table = Table(
@@ -431,7 +520,7 @@ class ExchangeDesktop:
             self.notice(f"Đã lưu khóa {key.algorithm}.")
 
         generate = self.action(row, "Tạo cặp khóa", create, primary=True)
-        generate.pack(side="left", padx=8)
+        generate.pack(side="left", padx=theme.S8)
 
         def refresh():
             versions = self.exchange.keys.list_own(self.token)

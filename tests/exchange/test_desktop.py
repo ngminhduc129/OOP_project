@@ -57,7 +57,7 @@ def controls(panel, kind):
 
 
 def click(panel, text):
-    widget = next(btn for btn in controls(panel, tk.Button) if btn["text"] == text)
+    widget = next(btn for btn in controls(panel, (tk.Button, ttk.Button, ttk.Radiobutton)) if btn["text"] == text)
     widget.invoke()
 
 
@@ -72,7 +72,12 @@ def wait_for(app, condition):
 
 @pytest.fixture(scope="module")
 def tk_root():
-    root = tk.Tk()
+    try:
+        root = tk.Tk()
+    except tk.TclError as exc:
+        if "display" in str(exc).lower():
+            pytest.skip(f"No Tk display: {exc}")
+        raise
     yield root
     root.destroy()
 
@@ -90,10 +95,10 @@ def desktop(tmp_path, monkeypatch, tk_root):
         app.pool.shutdown(wait=True)
         if app.demo:
             app.demo.close()
-        for after_id in root.tk.call("after", "info"):
-            root.after_cancel(after_id)
         for child in root.winfo_children():
             child.destroy()
+        for after_id in root.tk.call("after", "info"):
+            root.after_cancel(after_id)
     if errors:
         raise errors[0]
 
@@ -107,6 +112,8 @@ def test_demo_click_send_open_revoke(desktop, monkeypatch, tmp_path):
     app.quick.invoke()
     wait_for(app, lambda: not app.waiting)
     alice, bob, admin = app.windows
+    assert all(isinstance(window.top, tk.Toplevel) for window in app.windows)
+    assert len({window.top.winfo_id() for window in app.windows}) == 3
     assert [w.page for w in app.windows] == ["send", "inbox", "audit"]
     assert "audit" not in bob.menu and "roles" in admin.menu
     assert controls(alice.body, ttk.Combobox)[0].get() == "bob"
@@ -152,8 +159,55 @@ def test_demo_click_send_open_revoke(desktop, monkeypatch, tmp_path):
     assert not app.path.exists() and app.demo is None
 
 
+def test_admin_entry_is_separate_and_uses_rbac(desktop):
+    app = desktop
+
+    def button_for(text):
+        return next(
+            btn for btn in controls(app.form, (tk.Button, ttk.Button)) if btn["text"] == text
+        )
+
+    def enter_credentials(account, secret):
+        for entry, value in zip(controls(app.form, ttk.Entry), (account, secret), strict=True):
+            entry.delete(0, tk.END)
+            entry.insert(0, value)
+
+    assert button_for("Đăng nhập").instate(["disabled"])
+    assert button_for("Chưa có tài khoản? Đăng ký").instate(["disabled"])
+    assert len(controls(app.form, ttk.Entry)) == 2
+    assert not app.path.exists()
+
+    click(app.form, "Dành cho quản trị viên")
+    assert len(controls(app.form, ttk.Entry)) == 4
+    click(app.form, "Quay lại đăng nhập")
+    assert not app.path.exists()
+
+    exchange = Exchange(app.path)
+    exchange.accounts.bootstrap_admin("admin", "Admin", "test-sign-in")
+    exchange.accounts.register("alice", "Alice", "test-sign-in")
+    click(app.form, "Dành cho quản trị viên")
+    assert len(controls(app.form, ttk.Entry)) == 2
+    enter_credentials("alice", "test-sign-in")
+    click(app.form, "Đăng nhập quản trị viên")
+    wait_for(app, lambda: not app.waiting)
+    assert not app.windows
+    assert "không có vai trò Quản trị viên" in app.note["text"]
+    with exchange.database.transaction() as connection:
+        assert connection.execute("SELECT COUNT(*) FROM session").fetchone()[0] == 0
+
+    enter_credentials("admin", "test-sign-in")
+    click(app.form, "Đăng nhập quản trị viên")
+    wait_for(app, lambda: not app.waiting)
+    assert len(app.windows) == 1 and "roles" in app.windows[0].menu
+    app.windows[0].logout()
+    wait_for(app, lambda: not app.windows)
+    assert button_for("Đăng nhập").instate(["disabled"])
+    assert button_for("Chưa có tài khoản? Đăng ký").instate(["!disabled"])
+
+
 def test_register_login_and_rotate_keys(desktop, monkeypatch):
     app = desktop
+    click(app.form, "Dành cho quản trị viên")
     for entry, value in zip(
         controls(app.form, ttk.Entry),
         ("admin", "Admin", "test-sign-in", "test-sign-in"),
@@ -163,6 +217,8 @@ def test_register_login_and_rotate_keys(desktop, monkeypatch):
     click(app.form, "Tạo quản trị viên")
     wait_for(app, lambda: not app.waiting)
     assert not Exchange(app.path).accounts.needs_bootstrap()
+    assert "Đã tạo quản trị viên" in app.note["text"]
+    assert len(controls(app.form, ttk.Entry)) == 2
     app.show_auth(True)
     for entry, value in zip(
         controls(app.form, ttk.Entry),
@@ -177,6 +233,34 @@ def test_register_login_and_rotate_keys(desktop, monkeypatch):
     wait_for(app, lambda: not app.waiting)
     window = app.windows[0]
     assert window.page == "home" and not app.demo
+
+    from secure_messaging.ui.components import QuickActionButton
+
+    shortcuts = controls(window.body, QuickActionButton)
+    assert [item.cget("text").splitlines()[0] for item in shortcuts] == ["Hộp thư đến", "Ký số", "Xác minh"]
+    style = ttk.Style(app.root)
+    kind = shortcuts[0].cget("style")
+    idle = style.lookup(kind, "background")
+    hover = style.lookup(kind, "background", ("active",))
+    pressed = style.lookup(kind, "background", ("active", "pressed"))
+    assert len({idle, hover, pressed}) == 3
+    assert style.lookup(kind, "background", ("pressed",)) == idle
+    assert style.lookup(kind, "bordercolor") == style.lookup(kind, "bordercolor", ("focus",))
+    assert idle != style.lookup(kind, "background", ("focus",))
+    inbox = shortcuts[0]
+    app.root.update()
+    inbox.event_generate("<Enter>", x=8, y=8)
+    inbox.event_generate("<ButtonPress-1>", x=8, y=8)
+    assert inbox.instate(("pressed",))
+    assert window.page == "home"
+    inbox.event_generate("<Leave>", x=-1, y=8)
+    inbox.event_generate("<ButtonRelease-1>", x=-1, y=8)
+    assert window.page == "home"
+    inbox.event_generate("<Enter>", x=8, y=8)
+    inbox.event_generate("<ButtonPress-1>", x=8, y=8)
+    assert window.page == "home"
+    inbox.event_generate("<ButtonRelease-1>", x=8, y=8)
+    assert window.page == "inbox"
     monkeypatch.setattr("tkinter.simpledialog.askstring", lambda *a, **kw: "sample-key")
     window.show("keys")
     click(window.body, "Tạo cặp khóa")
@@ -253,6 +337,20 @@ def test_tool_pages_and_navigation(desktop, monkeypatch, tmp_path):
     assert "RSA-PSS" in result(alice), alice.status["text"]
     click(alice.body, "Chuyển sang xác minh")
     app.root.update()
+    from secure_messaging.ui import theme
+    from secure_messaging.ui.components import SubtleActionButton
+
+    actions = controls(alice.body, SubtleActionButton)
+    assert sorted(action.cget("text") for action in actions) == ["Chọn tệp", "Mở JSON", "Xóa", "Xóa"]
+    style = ttk.Style(app.root)
+    for action in actions:
+        kind = action.cget("style")
+        assert style.lookup(kind, "background", ("active", "pressed")) == (
+            theme.COLORS["quick_pressed"]
+        )
+        assert style.lookup(kind, "foreground", ("active", "pressed")) == (
+            theme.COLORS["quick_text"]
+        )
     click(alice.body, "Xác minh")
     wait_for(app, lambda: not alice.busy)
     assert "Chữ ký hợp lệ" in alice.status["text"], alice.status["text"]
@@ -265,6 +363,18 @@ def test_tool_pages_and_navigation(desktop, monkeypatch, tmp_path):
     alice.top.geometry("1120x720")
     app.root.update()
     assert not alice.compact and alice.navigation.side.winfo_ismapped()
+    nav = alice.navigation
+    style_name = str(nav.items["verify"][1]["style"])
+    assert style_name == "NavSelected.TButton"
+    style = ttk.Style(app.root)
+    assert "Button.focus" not in repr(style.layout(style_name))
+    assert style.lookup(style_name, "bordercolor", ("focus",)) == style.lookup(
+        style_name, "bordercolor", ()
+    )
+    nav.toggle_collapse()
+    assert str(nav.items["verify"][1]["style"]) == "NavIconSelected.TButton"
+    assert nav.items["encrypt"][1]["text"] != nav.items["decrypt"][1]["text"]
+    nav.toggle_collapse()
     original = tmp_path / "input.bin"
     original.write_bytes(bytes(range(256)) * 200)
     encrypted = tmp_path / "encrypted.json"
@@ -290,3 +400,364 @@ def test_tool_pages_and_navigation(desktop, monkeypatch, tmp_path):
     assert recovered.read_bytes() == original.read_bytes()
     for win in app.windows.copy():
         win.logout()
+
+
+def test_sign_page_file_states(desktop, monkeypatch, tmp_path):
+    """Exercise the redesigned widgets against the real signing service."""
+    from hashlib import sha256
+
+    from secure_messaging.ui import sign_page
+
+    app = desktop
+    app.quick.invoke()
+    wait_for(app, lambda: not app.waiting)
+    alice = app.windows[0]
+    pages = []
+    cls = sign_page.SignPage
+
+    def create_page(*args):
+        page = cls(*args)
+        pages.append(page)
+        return page
+
+    monkeypatch.setattr(sign_page, "SignPage", create_page)
+    alice.show("sign")
+    app.root.update()
+    (page,) = pages
+    assert page.sign.instate(["disabled"])
+    assert all(btn.instate(["disabled"]) for btn in (page.copy, page.save))
+    assert page.empty.winfo_ismapped()
+    page._shortcut(None)
+    app.root.update()
+    assert page.input_error.winfo_ismapped()
+    alice.top.geometry("780x650")
+    app.root.update()
+    page._layout()
+    assert page.result_card.grid_info()["row"] == 1
+    alice.top.geometry("1200x760")
+    app.root.update()
+    page._layout()
+    assert page.result_card.grid_info()["column"] == 1
+
+    page.tab_file.invoke()
+    original = tmp_path / "tai-lieu-\u0111\u00e3-k\u00fd.txt"
+    original.write_bytes(b"sample file")
+    monkeypatch.setattr("tkinter.filedialog.askopenfilename", lambda **kw: str(original))
+    page.choose.invoke()
+    wait_for(app, lambda: not alice.busy and not page.operation)
+    assert page.file == original
+    assert page.file_hash == sha256(original.read_bytes()).hexdigest()
+    assert page.sign.instate(["!disabled"])
+    original.write_bytes(b"changed after preview")
+    page.sign.invoke()
+    assert page.operation == "sign" and page.sign.instate(["disabled"])
+    wait_for(app, lambda: not alice.busy and not page.operation)
+    assert page.signature is None and page.input_error.winfo_ismapped()
+    page.choose.invoke()
+    wait_for(app, lambda: not alice.busy and not page.operation)
+    assert page._shortcut(None) == "break"
+    wait_for(app, lambda: not alice.busy and not page.operation)
+    assert page.signature and page.json.tag_ranges("key")
+    assert "RSA-PSS" in page.meta.cget("text")
+    assert all(btn.instate(["!disabled"]) for btn in (page.copy, page.save))
+    page.copy.invoke()
+    assert alice.top.clipboard_get() == page.signature
+    output = tmp_path / "signature.json"
+    monkeypatch.setattr("tkinter.filedialog.asksaveasfilename", lambda **kw: str(output))
+    page.save.invoke()
+    wait_for(app, lambda: not alice.busy and not page.operation)
+    assert output.read_text(encoding="utf-8") == page.signature
+    page.forward.invoke()
+    assert alice.page == "verify"
+    click(alice.body, "X\u00e1c minh")
+    wait_for(app, lambda: not alice.busy)
+    assert "Ch\u1eef k\u00fd h\u1ee3p l\u1ec7" in alice.status["text"]
+    for window in app.windows.copy():
+        window.logout()
+
+
+def test_login_entry_keeps_font_and_mask_through_focus_and_error(desktop):
+    from secure_messaging.ui import theme
+    from secure_messaging.ui.components import LabeledEntry
+
+    click(desktop.form, "Dành cho quản trị viên")
+    account, name, password, confirmation = controls(desktop.form, LabeledEntry)
+    parts = tuple(str(value) for value in password.entry.tk.splitlist(password.entry["font"]))
+    assert parts == tuple(map(str, theme.FONTS["entry"]))
+    password.value.set("pass-test")
+    assert password.entry["show"] == "•"
+    password.toggle.invoke()
+    assert password.entry["show"] == "" and password.value.get() == "pass-test"
+    assert password.entry["font"] == account.entry["font"]
+    password.hide_password()
+    assert password.entry["show"] == "•"
+    account.value.set("sample")
+    name.value.set("Sample")
+    confirmation.value.set("not-the-same")
+    click(desktop.form, "Tạo quản trị viên")
+    assert confirmation.error.cget("text") == "Hai mật khẩu chưa khớp."
+    for state in ("focus", "!focus", "disabled", "!disabled"):
+        confirmation.entry.state([state])
+        assert confirmation.entry["font"] == password.entry["font"]
+    assert not desktop.path.exists()
+
+
+def test_login_text_appearance_survives_real_tab_with_selection(desktop):
+    from secure_messaging.ui.components import LabeledEntry
+
+    root = desktop.root
+    account, password = controls(desktop.form, LabeledEntry)
+    entry = account.entry
+    style = ttk.Style(root)
+    account.value.set("mau-ABC123")
+    password.value.set("password-test")
+    entry.focus_force()
+    root.update()
+    assert root.focus_get() == entry
+    entry.selection_range(1, 5)
+    assert entry.selection_present()
+
+    def ink_and_metrics():
+        name = entry.cget("style") or "TEntry"
+        effective = {
+            attribute: style.lookup(name, attribute, entry.state())
+            for attribute in (
+                "foreground",
+                "fieldbackground",
+                "selectforeground",
+                "selectbackground",
+            )
+        }
+        font = entry.tk.call("font", "actual", entry.cget("font"), "-displayof", str(entry))
+        metrics = tuple(entry.index(f"@{x}") for x in range(0, 164, 4))
+        return effective, font, metrics
+
+    focused = ink_and_metrics()
+    assert entry.instate(["focus"])
+    entry.event_generate("<Tab>")
+    root.update()
+    assert root.focus_get() == password.entry
+    assert entry.instate(["!focus"])
+    assert not entry.selection_present()
+    assert not password.entry.selection_present()
+    password.entry.event_generate("<<SelectAll>>")
+    root.update()
+    assert password.entry.selection_present()
+    password.entry.event_generate("<Shift-Tab>")
+    root.update()
+    assert root.focus_get() == entry
+    assert not entry.selection_present()
+    assert not password.entry.selection_present()
+    assert ink_and_metrics() == focused
+    password.entry.event_generate("<Button-1>", x=15, y=13)
+    password.entry.event_generate("<ButtonRelease-1>", x=15, y=13)
+    root.update()
+    assert root.focus_get() == password.entry
+    assert not entry.selection_present()
+    account.set_error("Nhập mã tài khoản.")
+    root.update()
+    assert ink_and_metrics() == focused
+
+
+def test_windows_ime_composition_uses_editor_font(desktop):
+    import sys
+    from ctypes import byref, c_void_p, wintypes
+
+    from secure_messaging.ui.components import LabeledEntry
+    from secure_messaging.ui.win_ime import _functions, _LogFont
+
+    if sys.platform != "win32":
+        pytest.skip("Windows IME")
+    from ctypes import WinDLL
+
+    account, _ = controls(desktop.form, LabeledEntry)
+    entry = account.entry
+    entry.focus_force()
+    desktop.root.update()
+    account.value.set("Mẫu tiếng Việt")
+    get_context, _, release = _functions()
+    handle = entry.winfo_id()
+    context = get_context(handle)
+    if not context:
+        pytest.skip("No Windows input-method context on this display")
+    try:
+        read = WinDLL("imm32").ImmGetCompositionFontW
+        read.argtypes = (c_void_p, c_void_p)
+        read.restype = wintypes.BOOL
+        font = _LogFont()
+        assert read(context, byref(font))
+        assert font.family == "Segoe UI" and font.weight == 400
+        assert font.height == -round(entry.winfo_fpixels("11p"))
+        assert account.value.get() == "Mẫu tiếng Việt"
+    finally:
+        release(handle, context)
+
+
+def test_minimal_auth_remains_usable_in_short_window(desktop):
+    from secure_messaging.ui.components import PrimaryButton
+
+    desktop.root.geometry("462x475")
+    desktop.root.update()
+    (primary,) = controls(desktop.form, PrimaryButton)
+    assert primary["text"] == "Đăng nhập"
+    assert desktop.form.winfo_width() <= desktop.auth_area.canvas.winfo_width()
+    click(desktop.form, "Dành cho quản trị viên")
+    desktop.root.update()
+    (primary,) = controls(desktop.form, PrimaryButton)
+    assert primary["text"] == "Tạo quản trị viên"
+    if desktop.auth_area.panel.winfo_reqheight() > desktop.auth_area.canvas.winfo_height():
+        assert desktop.auth_area.bar.winfo_ismapped()
+    desktop.auth_area.canvas.yview_moveto(1)
+    desktop.root.update()
+    bottom = desktop.auth_area.canvas.winfo_rooty() + desktop.auth_area.canvas.winfo_height()
+    assert primary.winfo_rooty() + primary.winfo_height() <= bottom
+
+
+def test_scrollbars_hide_when_empty_and_reappear_for_overflow(desktop):
+    from secure_messaging.ui.exchange_widgets import Table
+
+    root = desktop.root
+    table_root = tk.Toplevel(root)
+    table_root.geometry("510x235")
+    table = Table(table_root, [("Cột A", 214), ("Cột B", 210)], "Không có dữ liệu", height=3)
+    try:
+        root.update()
+        assert not table.ybar.winfo_ismapped()
+        assert not table.xbar.winfo_ismapped()
+        table.fill([(str(i), i, ("A", "B"), "") for i in range(20)])
+        table_root.geometry("340x235")
+        root.update()
+        assert table.ybar.winfo_ismapped() and table.xbar.winfo_ismapped()
+        assert table.xbar.cget("style") == "Thin.Horizontal.TScrollbar"
+        table.view.xview_moveto(1)
+        table.view.yview_moveto(1)
+        root.update()
+        assert table.view.xview()[0] > 0 and table.view.yview()[0] > 0
+        table_root.geometry("510x235")
+        table.fill([])
+        root.update()
+        assert not table.ybar.winfo_ismapped()
+        assert not table.xbar.winfo_ismapped()
+    finally:
+        table_root.destroy()
+
+
+def test_login_real_fullscreen_can_exit_with_escape(desktop):
+    root = desktop.root
+    root.focus_force()
+    root.update()
+    assert not root.tk.getboolean(root.attributes("-fullscreen"))
+    root.event_generate("<F11>")
+    root.update()
+    assert root.tk.getboolean(root.attributes("-fullscreen"))
+    root.event_generate("<Escape>")
+    root.update()
+    assert not root.tk.getboolean(root.attributes("-fullscreen"))
+
+
+def test_desktop_can_start_maximized_without_fullscreen(desktop):
+    import sys
+
+    if sys.platform != "win32":
+        pytest.skip("Windows window state")
+    desktop.maximize_default = True
+    root = desktop.root
+    desktop._apply_window_mode(root)
+    root.update()
+    assert root.state() == "zoomed"
+    assert not root.tk.getboolean(root.attributes("-fullscreen"))
+    root.state("normal")
+
+
+def test_real_login_and_logout_reuse_visible_window(desktop):
+    app = desktop
+    root = app.root
+    exchange = Exchange(app.path)
+    exchange.accounts.bootstrap_admin("owner", "Owner", "test-sign-in")
+    app.show_auth(account="owner")
+    root.update()
+    hwnd = root.winfo_id()
+    transitions = []
+    binding = {
+        kind: root.bind(
+            kind,
+            lambda event: transitions.append(event.type) if event.widget is root else None,
+            add="+",
+        )
+        for kind in ("<Map>", "<Unmap>")
+    }
+    try:
+        for _ in range(2):
+            controls(app.form, ttk.Entry)[1].insert(0, "test-sign-in")
+            click(app.form, "Đăng nhập")
+            wait_for(app, lambda: not app.waiting)
+            (window,) = app.windows
+            assert window.top is root and root.winfo_ismapped() and root.winfo_id() == hwnd
+            assert not any(isinstance(child, tk.Toplevel) for child in root.winfo_children())
+            handlers = list(window._bindings)
+            window.logout()
+            root.update()
+            assert not app.windows and window.token is None and not window._scheduled
+            assert root.winfo_ismapped() and root.winfo_id() == hwnd
+            assert all(handler not in root.bind(sequence) for sequence, handler in handlers)
+            assert root.protocol("WM_DELETE_WINDOW")
+            app.show_auth(account="owner")
+        assert not transitions
+    finally:
+        for kind, token in binding.items():
+            root.unbind(kind, token)
+
+
+def test_auth_buttons_use_keyboard_focus_and_keep_keyboard_action(desktop):
+    app = desktop
+    style = ttk.Style(app.root)
+    register = next(
+        item for item in controls(app.form, ttk.Button) if item.cget("text") == "Chưa có tài khoản? Đăng ký"
+    )
+    kind = register.cget("style")
+    assert "Button.focus" not in repr(style.layout(kind))
+    assert style.lookup(kind, "bordercolor", ("focus",)) == style.lookup(kind, "bordercolor", ())
+    assert style.lookup(kind, "background", ("focus",)) != style.lookup(kind, "background", ())
+    admin = next(
+        item
+        for item in controls(app.form, ttk.Button)
+        if item.cget("text") == "Dành cho quản trị viên"
+    )
+    admin.focus_force()
+    app.root.update()
+    admin.event_generate("<<TraverseIn>>")
+    app.root.update()
+    assert str(admin.cget("style")).startswith("Keyboard.")
+    assert style.lookup(admin.cget("style"), "borderwidth") == 2
+    admin.event_generate("<Return>")
+    app.root.update()
+    assert any(item.cget("text") == "Tạo quản trị viên" for item in controls(app.form, ttk.Button))
+
+def test_send_offers_create_key_only_when_sender_has_no_personal_key(desktop):
+    app = desktop
+    exchange = Exchange(app.path)
+    exchange.accounts.bootstrap_admin("admin", "Admin", "test-sign-in")
+    exchange.accounts.register("owner", "Owner", "test-sign-in")
+    session = exchange.accounts.login("owner", "test-sign-in")
+    app.open_workspace(exchange, session, "send")
+    window = app.windows[0]
+    app.root.update()
+
+    def controls_named(text):
+        return [item for item in controls(window.body, ttk.Button) if item.cget("text") == text]
+
+    assert controls_named("Tạo khóa cá nhân")[0].winfo_ismapped()
+    assert controls_named("Gửi tài liệu")[0].instate(("disabled",))
+    digest = controls(window.body, ttk.Combobox)[1]
+    assert digest.instate(("disabled",)) and not digest.get()
+    click(window.body, "Tạo khóa cá nhân")
+    assert window.page == "keys"
+
+    password = b"disposable-key-password"
+    exchange.keys.generate(session.token, "RSA", password, password)
+    window.show("send")
+    app.root.update()
+    assert not controls_named("Tạo khóa cá nhân")[0].winfo_ismapped()
+    assert not controls_named("Gửi tài liệu")[0].instate(("disabled",))
+    digest = controls(window.body, ttk.Combobox)[1]
+    assert tuple(digest.cget("values")) == ("SHA-256", "SHA-384", "SHA-512")
