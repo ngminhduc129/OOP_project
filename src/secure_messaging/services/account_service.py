@@ -9,6 +9,12 @@ from datetime import timedelta
 from functools import lru_cache
 
 from secure_messaging.entities.multiuser import Session, stamp, utc_now
+from secure_messaging.infrastructure.account_repository import (
+    IAccountDirectory,
+    IAccountRepository,
+    IRoleReader,
+    ISessionRevoker,
+)
 from secure_messaging.infrastructure.exceptions import CryptoException
 from secure_messaging.services.access_service import (
     Permission,
@@ -65,7 +71,11 @@ def _display_name(value):
 
 class AccountService:
     def __init__(self, database, accounts, access, clock=utc_now, *, audit=None, config=None):
-        self._db, self._accounts, self._access, self._clock = database, accounts, access, clock
+        self._db, self._access, self._clock = database, access, clock
+        self._accounts: IAccountRepository = accounts
+        self._directory: IAccountDirectory = accounts
+        self._roles: IRoleReader = accounts
+        self._sessions: ISessionRevoker = accounts
         self._config = AppConfig() if config is None else config
         self._audit = audit or AuditLogger(database, access, clock)
 
@@ -75,7 +85,7 @@ class AccountService:
     def needs_bootstrap(self):
         """Installation hint only. The write transaction always rechecks the database."""
         with self._db.transaction() as conn:
-            return self._accounts.is_empty(conn)
+            return self._directory.is_empty(conn)
 
     def bootstrap_admin(self, account_id, name, password):
         """First installation only. Public registration cannot choose a role."""
@@ -90,7 +100,7 @@ class AccountService:
             with self._db.transaction(write=True) as conn:
                 if not bootstrap:
                     if Permission.ROLE_ASSIGN not in permissions(
-                        self._accounts.active_roles(conn), self._config
+                        self._roles.active_roles(conn), self._config
                     ):
                         raise PermissionError("Cần khởi tạo quản trị viên trước khi đăng ký.")
                     if self._accounts.find_account(conn, account_id) is not None:
@@ -100,7 +110,7 @@ class AccountService:
                     conn, account_id, new_record=(name, encoded), roles=roles, bootstrap=bootstrap
                 )
                 self._audit.append(conn, account_id, action, account_id)
-                return self._accounts.account(conn, self._accounts.find_account(conn, account_id))
+                return self._directory.account(conn, self._accounts.find_account(conn, account_id))
 
     def login(self, account_id, password):
         with self._audit.operation(None, "login", "account") as op:
@@ -121,7 +131,7 @@ class AccountService:
                 created_at = stamp(now)
                 self._accounts.save_session(conn, token_hash(token), account_id, expires, created_at)
                 self._audit.append(conn, account_id, "login", account_id)
-                account = account_with_supported_roles(self._accounts.account(conn, row), self._config)
+                account = account_with_supported_roles(self._directory.account(conn, row), self._config)
                 return Session(token, account, expires, created_at)
 
     def logout(self, token):
@@ -131,7 +141,7 @@ class AccountService:
         ):
             account = self._access.require_session(conn, token)
             op.actor = op.subject = account.id
-            self._accounts.revoke_session(conn, token_hash(token), stamp(self._clock()))
+            self._sessions.revoke_session(conn, token_hash(token), stamp(self._clock()))
             self._audit.append(conn, account.id, "logout", account.id)
 
     def change_password(self, token, old_password, new_password, confirmation):
@@ -197,13 +207,13 @@ class AccountService:
             actor,
             _,
         ):
-            return [name for name in self._accounts.active_ids(conn) if name != actor.id]
+            return [name for name in self._directory.active_ids(conn) if name != actor.id]
 
     def roles_for_assignment(self, token, account_id):
         with self._authorized(
             token, Permission.ROLE_ASSIGN, "roles_for_assignment", account_id, target=True
         ) as (conn, _, target):
-            roles = self._accounts.get_roles(conn, target)
+            roles = self._roles.get_roles(conn, target)
             if not roles:
                 raise CryptoException("Không tìm thấy tài khoản.")
             return supported_roles(roles, self._config)
@@ -216,7 +226,7 @@ class AccountService:
         ):
             return [
                 account_with_supported_roles(account, self._config)
-                for account in self._accounts.list_accounts(conn)
+                for account in self._directory.list_accounts(conn)
             ]
 
     def update_profile(self, token, account_id, name):
@@ -240,7 +250,7 @@ class AccountService:
             row = self._accounts.find_account(conn, target)
             if row is None:
                 raise CryptoException("Không tìm thấy tài khoản.")
-            roles = self._accounts.get_roles(conn, target)
+            roles = self._roles.get_roles(conn, target)
             if not permissions(roles, self._config) <= self._access.effective_permissions(actor):
                 raise PermissionError("Không được quản lý tài khoản vượt quyền.")
             if "name" in fields:
@@ -269,7 +279,7 @@ class AccountService:
             row = self._accounts.find_account(conn, target)
             if row is None:
                 raise CryptoException("Không tìm thấy tài khoản.")
-            previous = self._accounts.get_roles(conn, target)
+            previous = self._roles.get_roles(conn, target)
             if not permissions(previous | requested, self._config) <= (
                 self._access.effective_permissions(actor)
             ):

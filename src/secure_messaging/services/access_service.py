@@ -5,6 +5,10 @@ from dataclasses import dataclass, replace
 from enum import StrEnum
 
 from secure_messaging.entities.multiuser import stamp, utc_now
+from secure_messaging.infrastructure.account_repository import (
+    IAccountDirectory,
+    IAccountRepository,
+)
 from secure_messaging.services.config import AppConfig
 
 
@@ -66,7 +70,8 @@ def account_with_supported_roles(account, config=None):
 
 class AccessService:
     def __init__(self, accounts, clock=utc_now, *, config=None):
-        self._accounts = accounts
+        self._accounts: IAccountRepository = accounts
+        self._directory: IAccountDirectory = accounts
         self._clock = clock
         self._config = _DEFAULT_CONFIG if config is None else config
 
@@ -75,7 +80,7 @@ class AccessService:
         row = self._accounts.find_account(conn, owner) if owner else None
         if row is None or not row["active"]:
             raise PermissionError("Phiên hết hiệu lực. Hãy đăng nhập lại.")
-        return account_with_supported_roles(self._accounts.account(conn, row), self._config)
+        return account_with_supported_roles(self._directory.account(conn, row), self._config)
 
     def require_permission(self, conn, session_token, permission):
         account = self.require_session(conn, session_token)
