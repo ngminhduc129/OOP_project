@@ -761,3 +761,134 @@ def test_send_offers_create_key_only_when_sender_has_no_personal_key(desktop):
     assert not controls_named("Gửi tài liệu")[0].instate(("disabled",))
     digest = controls(window.body, ttk.Combobox)[1]
     assert tuple(digest.cget("values")) == ("SHA-256", "SHA-384", "SHA-512")
+
+def test_navigation_reuses_pages_without_retaining_input(desktop, monkeypatch):
+    app = desktop
+    x = Exchange(app.path)
+    x.accounts.bootstrap_admin("admin", "Admin", "test-sign-in")
+    x.accounts.register("alice", "Alice", "test-sign-in")
+    session = x.accounts.login("admin", "test-sign-in")
+    counts = {"inbox": 0, "sent": 0, "audit": 0}
+
+    def count(method, key):
+        def call(*args, **kwargs):
+            counts[key] += 1
+            return method(*args, **kwargs)
+
+        return call
+
+    monkeypatch.setattr(x.documents, "list_sent", count(x.documents.list_sent, "sent"))
+    monkeypatch.setattr(x.documents, "list_inbox", count(x.documents.list_inbox, "inbox"))
+    monkeypatch.setattr(x.audit, "read_all", count(x.audit.read_all, "audit"))
+    app.open_workspace(x, session)
+    w = app.windows[0]
+    home = w.body
+    assert counts == {"inbox": 1, "sent": 1, "audit": 0}
+    w.show("home")
+    assert w.body is home and counts["sent"] == 1
+    w.reload_page()
+    assert counts["sent"] == 2
+
+    w.show("send")
+    send = w.body
+    draft = controls(send, tk.Text)[0]
+    draft.insert("1.0", "temporary draft")
+    w.show("send")
+    assert draft.get("1.0", "end-1c") == "temporary draft"
+    w.show("inbox")
+    inbox = w.body
+    assert draft.get("1.0", "end-1c") == ""
+    assert counts["inbox"] == 3
+    w.show("inbox")
+    assert counts["inbox"] == 3
+    w.reload_page()
+    assert counts["inbox"] == 4
+    w.show("send")
+    assert w.body is send
+    w.show("inbox")
+    assert w.body is inbox and counts["inbox"] == 5
+
+    w.tools.open("verify", value="temporary plaintext", signature="temporary signature")
+    verify = w.body
+    fields = controls(verify, tk.Text)
+    assert fields[0].get("1.0", "end-1c") == "temporary plaintext"
+    w.show("home")
+    assert all(field.get("1.0", "end-1c") == "" for field in fields)
+    w.tools.open("verify", value="different plaintext", signature="different signature")
+    assert w.body is verify and fields[0].get("1.0", "end-1c") == "different plaintext"
+
+    w.show("password")
+    password = w.body
+    secret = controls(password, ttk.Entry)[0]
+    secret.insert(0, "temporary secret")
+    click(password, "Hiện")
+    assert secret.cget("show") == ""
+    w.show("home")
+    assert secret.get() == "" and secret.cget("show") == "•"
+
+    assert len(w.menu) == 16
+    for page in w.menu:
+        w.show(page)
+    frames = {page: entry[0] for page, entry in w._pages.items()}
+    assert set(frames) == set(w.menu)
+    for _ in range(3):
+        for page in w.menu:
+            w.show(page)
+            assert w.body is frames[page] and w.area.panel is w.body
+        assert len(w.area.canvas.winfo_children()) == len(frames) + 1
+    assert counts["audit"] == 4
+    w.logout()
+    assert not app.windows and not w._pages
+    assert all(not frame.winfo_exists() for frame in frames.values())
+
+    app.open_workspace(x, x.accounts.login("alice", "test-sign-in"))
+    other = app.windows[0]
+    assert set(other._pages) == {"home"} and "users" not in other.menu
+    other.show("users")
+    assert set(other._pages) == {"home"}
+    other.show("keys")
+    other.show("home")
+    monkeypatch.setattr("tkinter.messagebox.showwarning", lambda *args, **kwargs: None)
+    x.accounts.logout(other.token)
+    other.show("keys")
+    assert not other._pages and not app.windows
+
+
+def test_navigation_drops_background_result_after_leaving(desktop, monkeypatch):
+    from threading import Event, current_thread, main_thread
+
+    app = desktop
+    x = Exchange(app.path)
+    x.accounts.bootstrap_admin("admin", "Admin", "test-sign-in")
+    session = x.accounts.login("admin", "test-sign-in")
+    app.open_workspace(x, session)
+    w = app.windows[0]
+    started, release, returned, settled = Event(), Event(), Event(), Event()
+    failures = []
+
+    def slow_read(token):
+        if current_thread() is main_thread() or token != session.token:
+            failures.append("Read did not use the current session in a worker")
+        started.set()
+        if not release.wait(8):
+            failures.append("Timed out waiting for the page switch")
+        returned.set()
+        return []
+
+    monkeypatch.setattr(x.documents, "list_sent", slow_read)
+    try:
+        w.navigate("sent")
+        assert w.area.panel is w.body
+        assert w.status.cget("text") == "Đang tải…"
+        wait_for(app, started.is_set)
+        w.navigate("sign")
+        w.notice("Giữ trạng thái trang mới")
+        release.set()
+        wait_for(app, returned.is_set)
+        app.root.after(160, settled.set)
+        wait_for(app, settled.is_set)
+        assert w.page == "sign"
+        assert w.status.cget("text") == "Giữ trạng thái trang mới"
+        assert failures == []
+    finally:
+        release.set()

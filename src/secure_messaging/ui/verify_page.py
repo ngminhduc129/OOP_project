@@ -76,6 +76,23 @@ class VerifyPage:
         self._toggle_key()
         self._layout()
 
+    def apply(self, prefill):
+        value = prefill.get("value")
+        self.file_path = value if isinstance(value, Path) else None
+        mode = "file" if self.file_path else "text"
+        self.source.delete("1.0", "end")
+        if isinstance(value, str):
+            self.source.insert("1.0", value)
+        self.signature.delete("1.0", "end")
+        self.signature.insert("1.0", prefill.get("signature", ""))
+        self.source.edit_modified(False)
+        self.signature.edit_modified(False)
+        self.external.set("public" in prefill)
+        self.key.set(prefill.get("public", ""))
+        self.mode_control.select(mode)
+        self._mode(mode)
+        self._toggle_key()
+
     def _build_key(self, initial):
         key_card = theme.Card(self.page)
         key_card.pack(fill="x")
@@ -193,14 +210,15 @@ class VerifyPage:
     def _snapshot(self):
         return self.file_path if self.mode == "file" else self.source.get("1.0", "end-1c")
 
-    def _input_changed(self):
+    def _input_changed(self, *_):
         self.revision += 1
         self.file_hint.configure(
             text=(f"Tệp đã chọn: {self.file_path.name}" if self.file_path else "Chưa chọn tệp.")
         )
         self._clear_key_card()
         if not self.operation:
-            self.w.notice("")
+            if self.w.page == "verify":
+                self.w.notice("")
             self._result("empty", "Nhập nội dung gốc và chữ ký JSON, sau đó bấm Xác minh.")
         else:
             self._sync_buttons()

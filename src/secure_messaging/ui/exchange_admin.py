@@ -61,6 +61,45 @@ ACTIONS = {
 }
 
 
+AUDIT_PAGE_SIZE = 50
+
+
+def _audit_matches(events, query, days, result, today):
+    """Filter the whole authorized snapshot before taking a visible slice."""
+    if not query and not days and not result:
+        return range(len(events))
+    start = today - timedelta(days=days - 1) if days else None
+    indexes = []
+    for index, event in enumerate(events):
+        ok = event.result == "ok"
+        if result and (result == 1) != ok:
+            continue
+        if start and datetime.fromisoformat(event.at).astimezone().date() < start:
+            continue
+        if query:
+            action = ACTIONS.get(event.action, event.action)
+            if query not in f"{event.actor} {event.action} {action} {event.subject}".casefold():
+                continue
+        indexes.append(index)
+    return indexes
+
+
+def _audit_rows(events, indexes):
+    """Format only rows which will be drawn, not the rest of the log."""
+    rows = []
+    for index in indexes:
+        event = events[index]
+        ok = event.result == "ok"
+        cells = (
+            event.actor,
+            ACTIONS.get(event.action, event.action),
+            "Thành công" if ok else "Thất bại",
+            local_time(event.at),
+        )
+        rows.append((str(index), event, cells, "" if ok else "error"))
+    return rows
+
+
 class AdminPages:
     def __init__(self, window):
         self.w = window
@@ -123,9 +162,16 @@ class AdminPages:
         w.action(controls, "Lưu tên", lambda: update(False), primary=True).pack(side="left")
         toggle = w.action(controls, "Khóa tài khoản", lambda: update(True))
         toggle.pack(side="left", padx=theme.S8)
+        def hide():
+            search.set("")
+            name.set("")
+            table.fill([])
+            toggle.configure(text="Khóa tài khoản")
+
         table.view.bind("<<TreeviewSelect>>", select)
-        search.trace_add("write", lambda *_: w.call(refresh))
+        search.trace_add("write", lambda *_: w.call(refresh) if w.page == "users" else None)
         w.refresh = refresh
+        w.on_hide = hide
         refresh()
 
     def roles(self):
@@ -176,7 +222,17 @@ class AdminPages:
                 w.notice("Đã lưu vai trò.")
 
         w.action(w.body, "Lưu vai trò", assign, primary=True).pack(fill="x", pady=theme.S8)
+
+        def hide():
+            nonlocal loaded
+            loaded = None
+            owner.set("alice" if w.sample else "")
+            for role, value in choices.items():
+                value.set(role == "user")
+
+        w.on_hide = hide
         if w.sample:
+            w.on_show = lookup
             lookup()
 
     def revoke(self):
@@ -237,7 +293,13 @@ class AdminPages:
             w.notice(f"Đã thu hồi khóa của {key.owner}.")
 
         w.action(w.body, "Thu hồi phiên bản đã chọn", revoke_key, danger=True).pack(fill="x")
+
+        def hide():
+            owner.set("alice" if w.sample else "")
+            table.fill([])
+
         w.refresh = refresh
+        w.on_hide = hide
         refresh()
 
     def audit(self):
@@ -289,37 +351,102 @@ class AdminPages:
             else:
                 detail.configure(text="")
 
-        def apply(*_):
-            query = search.get().strip().casefold()
-            days = (None, 1, 7, 30)[period.current()]
-            start = datetime.now().date() - timedelta(days=days - 1) if days else None
-            rows = []
-            for index, event in enumerate(events):
-                ok = event.result == "ok"
-                if result.current() and (result.current() == 1) != ok:
-                    continue
-                if start and datetime.fromisoformat(event.at).astimezone().date() < start:
-                    continue
-                action = ACTIONS.get(event.action, event.action)
-                if query not in f"{event.actor} {event.action} {action} {event.subject}".casefold():
-                    continue
-                cells = (
-                    event.actor,
-                    action,
-                    "Thành công" if ok else "Thất bại",
-                    local_time(event.at),
-                )
-                rows.append((str(index), event, cells, "" if ok else "error"))
-            table.fill(rows)
+        controls = line(log, theme.S4)
+        page = 0
+        matches = range(0)
+
+        def move(delta):
+            nonlocal page
+            page += delta
+            render()
+
+        previous = w.action(controls, "Trang trước", lambda: move(-1))
+        previous.pack(side="left")
+        following = w.action(controls, "Trang sau", lambda: move(1))
+        following.pack(side="left", padx=theme.S8)
+        page_info = paragraph(controls, "", size=theme.SMALL, pady=0)
+        page_info.pack_configure(side="left", fill="x", expand=True)
+
+        def render():
+            nonlocal page
+            total = len(matches)
+            last_page = max(0, (total - 1) // AUDIT_PAGE_SIZE)
+            page = min(max(0, page), last_page)
+            start = page * AUDIT_PAGE_SIZE
+            stop = min(total, start + AUDIT_PAGE_SIZE)
+            # Positional IDs can name a different record after an append or filter.
+            selected_rows = table.view.selection()
+            if selected_rows:
+                table.view.selection_remove(*selected_rows)
+            table.fill(_audit_rows(events, matches[start:stop]), select_first=False)
+            previous.configure(state="normal" if page else "disabled")
+            following.configure(state="normal" if page < last_page else "disabled")
+            page_info.configure(
+                text=f"{start + 1}–{stop} / {total} mục" if total else "0 mục"
+            )
             select()
 
-        def refresh():
-            events[:] = reversed(w.exchange.audit.read_all(w.token))
+        def apply(*_, reset_page=True):
+            nonlocal matches, page
+            if w.closed or w.page != "audit":
+                return
+            query = search.get().strip().casefold()
+            days = (None, 1, 7, 30)[period.current()]
+            matches = _audit_matches(events, query, days, result.current(), datetime.now().date())
+            if reset_page:
+                page = 0
+            render()
+
+        search_job = None
+
+        def cancel_search(_=None):
+            nonlocal search_job
+            if search_job is not None:
+                log.after_cancel(search_job)
+                search_job = None
+
+        def run_search():
+            nonlocal search_job
+            search_job = None
             apply()
 
+        def queue_search(*_):
+            nonlocal search_job
+            cancel_search()
+            if not w.closed and w.page == "audit":
+                search_job = log.after(120, run_search)
+
+        def clear_snapshot():
+            nonlocal matches, page
+            events.clear()
+            matches, page = range(0), 0
+            table.fill([], select_first=False)
+            detail.configure(text="")
+            page_info.configure(text="0 mục")
+            previous.configure(state="disabled")
+            following.configure(state="disabled")
+
+        def render_events(snapshot):
+            events[:] = reversed(snapshot)
+            apply(reset_page=False)
+
+        def refresh():
+            cancel_search()
+            w.load_page_data(w.exchange.audit.read_all, render_events, clear_snapshot)
+
         table.view.bind("<<TreeviewSelect>>", select)
-        search.trace_add("write", apply)
+        search.trace_add("write", queue_search)
         for widget in (period, result):
             widget.bind("<<ComboboxSelected>>", apply)
+        log.bind("<Destroy>", cancel_search, add="+")
+
+        def hide():
+            cancel_search()
+            clear_snapshot()
+            search.set("")
+            period.current(0)
+            result.current(0)
+
         w.refresh = refresh
+        w.on_hide = hide
         refresh()

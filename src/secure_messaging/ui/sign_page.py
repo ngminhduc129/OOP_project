@@ -137,7 +137,7 @@ def _file_size(size):
 
 
 class SignPage:
-    """One view instance per navigation. Neither editors nor hashing alter signed bytes."""
+    """One reusable view per workspace. Neither editors nor hashing alter signed bytes."""
 
     def __init__(self, window, open_verify, read_file):
         self.w = window
@@ -171,6 +171,23 @@ class SignPage:
         self._read_key()
         self._select("text")
         self._layout()
+
+    def on_show(self):
+        self._read_key()
+        self._status()
+
+    def on_hide(self):
+        self.text.delete("1.0", "end")
+        self.text.edit_modified(False)
+        self.file = self.file_hash = None
+        for widget in (self.file_name, self.digest_text):
+            widget.configure(text="")
+            widget.pack_forget()
+        self._clear_result()
+        self.key, self.fingerprint, self.key_usable = None, None, False
+        self.fingerprint_text.configure(text="")
+        self._select("text")
+        self._changed()
 
     def _build_key(self):
         key_card = theme.Card(self.page)
@@ -453,7 +470,7 @@ class SignPage:
         self._notice()
         self._message(self.input_error)
         self._message(self.result_error)
-        if not self.w.busy:
+        if not self.w.busy and self.w.page == "sign":
             self.w.notice("")
         self._status()
 
@@ -485,7 +502,7 @@ class SignPage:
             self._status()
 
     def _drop_file(self, path, multiple=False):
-        if self.mode != "file" or self.operation:
+        if self.w.closed or self.w.page != "sign" or self.mode != "file" or self.operation:
             return
         if multiple:
             self._fail(self.input_error, "Chỉ thả một tệp mỗi lần.")

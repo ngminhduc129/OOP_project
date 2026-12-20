@@ -41,32 +41,75 @@ class ScrollArea:
         self.frame.pack(fill="both", expand=True)
         self.canvas = tk.Canvas(self.frame, bg=bg, width=width, height=1, highlightthickness=0)
         self.canvas.pack(side="left", fill="both", expand=True)
-        self.panel = tk.Frame(self.canvas, bg=bg, padx=padx, pady=pady)
+        self._panel_options = {"bg": bg, "padx": padx, "pady": pady}
+        self.panel = self.new_panel()
         self.item = self.canvas.create_window(0, 0, anchor="nw", window=self.panel)
+        self._panel_items = {self.panel: self.item}
+        self._retiring_items = set()
+        self._retire_job = None
         self.bar = None
+        self._canvas_size = None
         self.themed = None
         self.set_themed(themed)
         self.canvas.bind("<Configure>", self.fit)
-        self.panel.bind("<Configure>", self.fit)
         self._top = parent.winfo_toplevel()
         self._focus_binding = self._top.bind("<FocusIn>", self.reveal, add="+")
         self.frame.bind("<Destroy>", self._dispose, add="+")
 
+    def new_panel(self):
+        panel = tk.Frame(self.canvas, **self._panel_options)
+        panel.bind("<Configure>", lambda event: self.fit() if event.widget is self.panel else None)
+        return panel
+
+    def show_panel(self, panel):
+        if panel is self.panel:
+            return
+
+        # Swapping the window on a single canvas item unmaps the old page first.
+        # Display the incoming window above it, then retire outgoing items at idle.
+        c = self.canvas
+        width, height = self._canvas_size or (c.winfo_width(), c.winfo_height())
+        item = self._panel_items.get(panel)
+        if item is None:
+            item = c.create_window(0, 0, anchor="nw", window=panel, width=width, height=height)
+            self._panel_items[panel] = item
+        else:
+            c.itemconfigure(item, state="normal", width=width, height=height)
+        panel.lift()
+        self._retiring_items.add(self.item)
+        self._retiring_items.discard(item)
+        self.panel, self.item = panel, item
+        if self._retire_job is None:
+            self._retire_job = self._top.after_idle(self._retire_panels)
+
+    def _retire_panels(self):
+        self._retire_job = None
+        for item in self._retiring_items:
+            self.canvas.itemconfigure(item, state="hidden")
+        self._retiring_items.clear()
+
     def _dispose(self, event):
         if event.widget == self.frame:
+            if self._retire_job is not None:
+                self._top.after_cancel(self._retire_job)
+                self._retire_job = None
+            self._retiring_items.clear()
+            self._panel_items.clear()
             self._top.unbind("<FocusIn>", self._focus_binding)
 
     def set_themed(self, enabled):
         if self.themed == enabled:
             return
         self.themed = enabled
-        if self.bar is not None:
-            self.bar.destroy()
         nav = enabled and self.frame.cget("bg") == theme.SIDEBAR
         style = "Nav.Vertical.TScrollbar" if nav else "Thin.Vertical.TScrollbar"
-        self.bar = ttk.Scrollbar(self.frame, command=self.canvas.yview, style=style)
-        self.canvas.configure(yscrollcommand=self.bar.set)
-        self.fit()
+        if self.bar is None:
+            self.bar = ttk.Scrollbar(self.frame, command=self.canvas.yview, style=style)
+            self.canvas.configure(yscrollcommand=self.bar.set)
+            self.fit()
+        elif self.bar.cget("style") != style:
+            self.bar.configure(style=style)
+            self.fit()
 
     def fit(self, _=None):
         if not self.frame.winfo_exists():
@@ -74,11 +117,16 @@ class ScrollArea:
         width, height = self.canvas.winfo_width(), self.canvas.winfo_height()
         needed = self.panel.winfo_reqheight()
         size = max(height, needed)
-        self.canvas.itemconfigure(self.item, width=width, height=size)
-        self.canvas.configure(scrollregion=(0, 0, width, size))
-        if needed > height:
+        if (width, size) != self._canvas_size:
+            self.canvas.itemconfigure(self.item, width=width, height=size)
+            self.canvas.configure(scrollregion=(0, 0, width, size))
+            self._canvas_size = width, size
+
+        # Repacking an already visible scrollbar forces another geometry pass.
+        visible = self.bar.winfo_manager() == "pack"
+        if needed > height and not visible:
             self.bar.pack(side="right", fill="y")
-        else:
+        elif needed <= height and visible:
             self.bar.pack_forget()
 
     def reveal(self, event):
@@ -209,7 +257,7 @@ class Navigation:
             bd=0,
         )
         icon.pack(side="left", fill="y")
-        item = NavigationButton(row, self.w.menu[key], lambda: self.w.show(key))
+        item = NavigationButton(row, self.w.menu[key], lambda: self.w.navigate(key))
         item.configure(width=1)
         item.pack(side="left", fill="x", expand=True)
         icon.bind("<Button-1>", lambda _: item.invoke())

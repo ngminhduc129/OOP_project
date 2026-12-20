@@ -80,6 +80,11 @@ class ExchangeDesktop:
         self.closed = False
         self._bindings = []
         self._scheduled = set()
+        self._pages = {}
+        self._navigating = False
+        self._load_generation = 0
+        self.on_show = self.on_hide = None
+        self._workspace_roles = frozenset(self.account.roles)
         docs, admin = DocumentPages(self), AdminPages(self)
         self.tools = ToolPages(self)
         self.builders = {
@@ -156,6 +161,12 @@ class ExchangeDesktop:
         for sequence, binding in self._bindings:
             self.top.unbind(sequence, binding)
         self._bindings.clear()
+        if self.on_hide:
+            self.on_hide()
+        for frame, *_ in self._pages.values():
+            frame.destroy()
+        self._pages.clear()
+        self.on_show = self.on_hide = self.refresh = None
         self.secret = None
         self.token = None
 
@@ -204,7 +215,7 @@ class ExchangeDesktop:
         self.notice(str(exc), RED)
 
     def call(self, action):
-        if self.busy:
+        if self.busy or self.closed:
             return
         try:
             action()
@@ -241,26 +252,114 @@ class ExchangeDesktop:
 
         self.app.run_job(task, success, failure)
 
-    def show(self, page):
-        if self.busy:
+    def navigate(self, page):
+        """Mouse/keyboard routes may load read-only page data after the first draw."""
+        self._navigating = True
+        try:
+            self.show(page)
+        finally:
+            self._navigating = False
+
+    def load_page_data(self, read, render, clear=None):
+        """Run a page read through its existing service, never touching Tk in the worker."""
+        self._load_generation += 1
+        if not self._navigating:
+            try:
+                data = read(self.token)
+            except (OSError, CryptoException, ValueError):
+                if clear:
+                    clear()
+                raise
+            render(data)
+            return
+
+        generation, page, token = self._load_generation, self.page, self.token
+
+        def current():
+            return (
+                not self.closed and self._load_generation == generation
+                and self.page == page and self.token == token
+            )
+
+        def failed(exc):
+            if current():
+                if clear:
+                    clear()
+                self.status.configure(text="")
+                self.error(exc)
+
+        def ready(data):
+            if not current():
+                return
+            try:
+                account = self.exchange.accounts.validate_session(token)
+                if frozenset(account.roles) != self._workspace_roles:
+                    self.expired()
+                    return
+                self.status.configure(text="")
+                render(data)
+            except (OSError, CryptoException, ValueError) as exc:
+                failed(exc)
+
+        def start():
+            if current():
+                self.app.run_job(lambda: read(token), ready, failed)
+
+        self.status.configure(text="Đang tải…", fg=GREEN)
+        # Register the worker after Tk has had a chance to map the new frame.
+        self.defer(lambda: self.defer(start, delay=1))
+
+    def show(self, page, *, rebuild=False):
+        if self.busy or self.closed:
             return
         if page not in self.menu:
             self.notice("Bạn không có quyền mở mục này.", RED)
             return
+        if page == self.page and not rebuild:
+            return
+
+        try:
+            account = self.exchange.accounts.validate_session(self.token)
+        except (PermissionError, CryptoException) as exc:
+            self.error(exc)
+            return
+        if frozenset(account.roles) != self._workspace_roles:
+            self.expired()
+            return
+
+        self.account = account
+        outgoing = self.on_hide
+        self._load_generation += 1
         self.page = page
-        self.refresh = None
-        self.reload.pack_forget()
+        self.on_show = self.on_hide = self.refresh = None
+        if outgoing:
+            outgoing()
         self.navigation.select(page)
         self.title.configure(text="Tạo chữ ký" if page == "sign" else self.menu[page])
         self.area.set_themed(page == "sign")
         self.area.canvas.yview_moveto(0)
-        self.notice("")
-        for child in self.body.winfo_children():
-            child.destroy()
-        self.call(self.builders[page])
+        self.status.configure(text="", fg=GREEN)
+
+        if page in self._pages:
+            self.body, self.refresh, self.on_show, self.on_hide = self._pages[page]
+            enter = self.on_show or self.refresh
+            if enter:
+                self.call(enter)
+        else:
+            self.body = self.area.new_panel()
+            self.call(self.builders[page])
+            if self.closed:
+                return
+            self._pages[page] = self.body, self.refresh, self.on_show, self.on_hide
+
+        if self.closed:
+            return
+        self.area.show_panel(self.body)
         self.defer(self.area.fit)
-        if self.refresh:
+        if self.refresh and not self.reload.winfo_manager():
             self.reload.pack(side="right")
+        elif not self.refresh and self.reload.winfo_manager():
+            self.reload.pack_forget()
 
     def reload_page(self):
         if self.refresh:
@@ -305,16 +404,11 @@ class ExchangeDesktop:
 
     def home(self):
         panel = self.body
-        paragraph(panel, f"Xin chào, {self.account.name}", INK, 26, True, pady=(0, theme.S4))
-        paragraph(
-            panel,
-            f"@{self.account.id}  ·  "
-            + ", ".join(ROLE_NAMES[r] for r in sorted(self.account.roles)),
-            pady=(0, theme.S16),
-        )
+        greeting = paragraph(panel, "", INK, 26, True, pady=(0, theme.S4))
+        identity = paragraph(panel, "", pady=(0, theme.S16))
         top_action = tk.Frame(panel, bg=panel.cget("bg"))
         if "send" in self.menu:
-            PrimaryButton(top_action, "Gửi tài liệu", lambda: self.show("send")).pack(anchor="w")
+            PrimaryButton(top_action, "Gửi tài liệu", lambda: self.navigate("send")).pack(anchor="w")
         state_card = theme.Card(panel)
         state_card.pack(fill="x", pady=(0, theme.S12))
         avatar = tk.Label(
@@ -339,10 +433,16 @@ class ExchangeDesktop:
         ):
             if key in self.menu:
                 tile = tk.Frame(shortcuts, bg=theme.SHADOW, padx=1, pady=2)
-                OverviewShortcut(tile, title, detail, key, lambda name=key: self.show(name)).pack(fill="x")
+                OverviewShortcut(tile, title, detail, key, lambda name=key: self.navigate(name)).pack(fill="x")
                 links.append(tile)
+        wide_shortcuts = None
+
         def arrange_shortcuts(event):
+            nonlocal wide_shortcuts
             wide = (event.width if event else panel.winfo_width()) >= 600
+            if wide_shortcuts == wide:
+                return
+            wide_shortcuts = wide
             for index, control in enumerate(links):
                 shortcuts.columnconfigure(index, weight=int(wide or index == 0), uniform="shortcut")
                 control.grid(
@@ -373,14 +473,19 @@ class ExchangeDesktop:
         label(empty.body, "Chưa có hoạt động", 12, INK, True).pack(anchor="w")
         paragraph(empty.body, "Tài liệu gửi hoặc nhận sẽ xuất hiện tại đây.", pady=(theme.S4, theme.S8))
         if "send" in self.menu:
-            PrimaryButton(empty.body, "Gửi tài liệu", lambda: self.show("send")).pack(anchor="w")
+            PrimaryButton(empty.body, "Gửi tài liệu", lambda: self.navigate("send")).pack(anchor="w")
 
-        def refresh():
-            keys = self.exchange.keys.list_own(self.token)
-            inbox = self.exchange.documents.list_inbox(self.token)
-            sent = self.exchange.documents.list_sent(self.token)
+        def read_home(token):
+            keys = self.exchange.keys.list_own(token)
+            inbox = self.exchange.documents.list_inbox(token)
+            sent = self.exchange.documents.list_sent(token)
             success = sum(tx.status == "SENT" for tx in sent)
-            for widget, count in zip(values, (len(inbox), success, len(sent) - success, len(keys))):
+            recent = sorted([*inbox, *sent], key=lambda tx: tx.sent_at, reverse=True)[:5]
+            return keys, (len(inbox), success, len(sent) - success, len(keys)), recent
+
+        def render_home(data):
+            keys, counts, recent = data
+            for widget, count in zip(values, counts):
                 widget.configure(text=count)
             usable = bool(keys and key_state(keys[0]) == "Hiện hành")
             badge.configure(text=keys[0].algorithm if keys else "Chưa thiết lập",
@@ -396,7 +501,6 @@ class ExchangeDesktop:
                 ),
                 fg=GREEN if usable else AMBER,
             )
-            recent = sorted([*inbox, *sent], key=lambda tx: tx.sent_at, reverse=True)[:5]
             rows = []
             for tx in recent:
                 outbound = isinstance(tx, Transfer)
@@ -420,16 +524,43 @@ class ExchangeDesktop:
                 activity_table.pack_forget()
                 empty.pack(fill="x", pady=(theme.S8, 0))
 
+        def clear():
+            # Retain widgets, not rows or account data returned by the repositories.
+            if table.items:
+                table.fill([], select_first=False)
+            for widget in values:
+                widget.configure(text="")
+            badge.configure(text="")
+            state.configure(text="")
+            activity_table.pack_forget()
+            top_action.pack_forget()
+            empty.pack_forget()
+
+        def refresh():
+            greeting.configure(text=f"Xin chào, {self.account.name}")
+            roles = ", ".join(ROLE_NAMES[r] for r in sorted(self.account.roles))
+            identity.configure(text=f"@{self.account.id}  ·  {roles}")
+            avatar.configure(text=self.account.name[:1].upper())
+            self.load_page_data(read_home, render_home, clear)
+
         self.refresh = refresh
+        self.on_hide = clear
         refresh()
 
     def profile(self):
         SummaryCard(self.body, "user", "Hồ sơ CryptoLab", "Xem thông tin đăng nhập và vai trò.")
         panel = surface(self.body, title="Thông tin cá nhân")
-        paragraph(panel, f"{self.account.name}  ·  {self.account.id}", INK, 13, True)
-        paragraph(
-            panel, "Vai trò  ·  " + ", ".join(ROLE_NAMES[r] for r in sorted(self.account.roles))
-        )
+        identity = paragraph(panel, "", INK, 13, True)
+        roles = paragraph(panel, "")
+
+        def update():
+            identity.configure(text=f"{self.account.name}  ·  {self.account.id}")
+            roles.configure(
+                text="Vai trò  ·  " + ", ".join(ROLE_NAMES[r] for r in sorted(self.account.roles))
+            )
+
+        self.on_show = update
+        update()
         if self.sample:
             paragraph(
                 panel,
@@ -451,6 +582,15 @@ class ExchangeDesktop:
         old = field(panel, "Mật khẩu hiện tại", secret=True)
         new = field(panel, "Mật khẩu mới (8–128 ký tự)", secret=True)
         confirm = field(panel, "Nhập lại mật khẩu mới", secret=True)
+
+        def reset():
+            for value in (old, new, confirm):
+                value.set("")
+            for widget in panel.winfo_children():
+                if hasattr(widget, "hide_password"):
+                    widget.hide_password()
+
+        self.on_hide = reset
 
         def change():
             inputs = old.get(), new.get(), confirm.get()
@@ -541,5 +681,11 @@ class ExchangeDesktop:
                 ]
             )
 
+        def reset():
+            algo.set("RSA")
+            table.fill([])
+            generate.configure(text="Tạo cặp khóa")
+
         self.refresh = refresh
+        self.on_hide = reset
         refresh()

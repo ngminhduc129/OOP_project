@@ -70,6 +70,12 @@ def secret_row(w, parent, var, *, allow_copy=False):
 
     show = w.action(row, "Hiện", toggle)
     show.pack(side="left", padx=4)
+
+    def reset():
+        var.set("")
+        entry.configure(show="•")
+        show.configure(text="Hiện")
+
     if allow_copy:
 
         def copy_key():
@@ -78,6 +84,7 @@ def secret_row(w, parent, var, *, allow_copy=False):
             w.notice("Đã sao chép khóa bí mật. Hãy giữ riêng với bản mã.", AMBER)
 
         w.action(row, "Chép khóa", copy_key).pack(side="left")
+    return reset
 
 
 def split(w):
@@ -177,6 +184,7 @@ class Output:
         self.data = None
         self.revision = 0
         self.w = w
+        self.page = w.body
         row = line(parent, (4, 0))
         label(row, title, 10, INK, True).pack(side="left")
 
@@ -210,7 +218,7 @@ class Output:
         self.box.delete("1.0", "end")
         self.box.configure(state="disabled")
         self.placeholder.place(relx=.5, rely=.5, anchor="center")
-        if not self.w.busy:
+        if not self.w.busy and self.w.body is self.page:
             self.w.notice("")
 
     def display(self, data):
@@ -252,7 +260,7 @@ class ToolPages:
     def open(self, page, **values):
         self.prefill = values
         try:
-            self.w.show(page)
+            self.w.show(page, rebuild=True)
         finally:
             self.prefill = {}
 
@@ -297,7 +305,7 @@ class ToolPages:
             key.set(secrets.token_hex(int(bits.get()) // 8))
 
         w.action(heading, "Tạo ngẫu nhiên", random_key).pack(side="right")
-        secret_row(w, sym, key, allow_copy=True)
+        reset_secret = secret_row(w, sym, key, allow_copy=True)
         paragraph(sym, "Lưu khóa riêng với bản mã. Ứng dụng không lưu khóa này.", AMBER, 9)
         owners = [w.account.id, *w.exchange.accounts.recipient_ids(w.token)]
         owner = field(
@@ -354,6 +362,24 @@ class ToolPages:
         owner.trace_add("write", out.clear)
         switch()
         w.action(w.body, "Mã hóa", submit, primary=True).pack(fill="x", pady=(6, 0))
+        owner_widget = next(child for child in asym.winfo_children() if isinstance(child, ttk.Combobox))
+
+        def hide():
+            src.use("")
+            src.filename.configure(text="")
+            reset_secret()
+            owner.set("")
+            owner_widget.configure(values=())
+            out.clear()
+
+        def enter():
+            current = [w.account.id, *w.exchange.accounts.recipient_ids(w.token)]
+            owner_widget.configure(values=current)
+            owner.set(self.prefill.get("owner", current[0]))
+            bits.set("256")
+            algorithm.set(self.prefill.get("algorithm", "AES-GCM"))
+
+        w.on_show, w.on_hide = enter, hide
 
     def decrypt(self):
         w = self.w
@@ -373,7 +399,7 @@ class ToolPages:
             wraplength=300,
         ).pack(anchor="w")
         secret = tk.StringVar(settings.body)
-        secret_row(w, settings.body, secret)
+        reset_secret = secret_row(w, settings.body, secret)
         if w.sample:
             paragraph(
                 settings.body,
@@ -404,15 +430,26 @@ class ToolPages:
 
         w.action(w.body, "Giải mã", submit, primary=True).pack(fill="x", pady=(6, 0))
 
+        def hide():
+            src.use("")
+            src.filename.configure(text="")
+            reset_secret()
+            out.clear()
+
+        w.on_hide = hide
+
     def sign(self):
         from secure_messaging.ui.sign_page import SignPage
 
-        SignPage(self.w, self.open, lambda path: read_limited(path, MAX_DOCUMENT_BYTES))
+        page = SignPage(self.w, self.open, lambda path: read_limited(path, MAX_DOCUMENT_BYTES))
+        self.w.on_show, self.w.on_hide = page.on_show, page.on_hide
 
     def verify(self):
         from secure_messaging.ui.verify_page import VerifyPage
 
-        VerifyPage(self.w, self.prefill)
+        page = VerifyPage(self.w, self.prefill)
+        self.w.on_show = lambda: page.apply(self.prefill)
+        self.w.on_hide = lambda: page.apply({})
 
     def public(self):
         w = self.w
@@ -470,4 +507,19 @@ class ToolPages:
         w.action(row, "Xác minh với khóa này", lambda: forward("verify")).pack(
             side="left", padx=(6, 0)
         )
+        owner_widget = next(
+            child for child in lookup_card.body.winfo_children() if isinstance(child, ttk.Combobox)
+        )
+
+        def hide():
+            owner.set("")
+            owner_widget.configure(values=())
+            reset()
+
+        def enter():
+            users = [w.account.id, *w.exchange.accounts.recipient_ids(w.token)]
+            owner_widget.configure(values=users)
+            owner.set("alice" if w.sample else users[0])
+
         w.refresh = lookup
+        w.on_show, w.on_hide = enter, hide

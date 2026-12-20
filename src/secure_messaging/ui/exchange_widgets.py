@@ -203,22 +203,45 @@ class Table:
         self.view.tag_configure("warning", foreground=AMBER)
         self.view.tag_configure("success", foreground=GREEN)
         self.items = {}
+        self._displayed = {}
 
     def fill(self, rows, *, select_first=True):
         previous = self.view.selection()
-        self.view.delete(*self.view.get_children())
-        self.items.clear()
+        old_order = tuple(self.items)
+        items = {}
+        displayed = {}
         for key, item, cells, tag in rows:
-            self.items[key] = item
-            self.view.insert("", "end", iid=key, values=cells, tags=(tag,))
-        if not self.items:
+            if key in items:
+                raise ValueError(f"Duplicate table row ID: {key}")
+            items[key] = item
+            displayed[key] = (tuple(cells), tag)
+
+        removed = [key for key in old_order if key not in items]
+        if removed:
+            self.view.delete(*removed)
+        for key, (cells, tag) in displayed.items():
+            old = self._displayed.get(key)
+            if old is None:
+                self.view.insert("", "end", iid=key, values=cells, tags=(tag,))
+            elif old != (cells, tag):
+                self.view.item(key, values=cells, tags=(tag,))
+        # Appends with unchanged order need no extra Tcl operation.
+        current_order = tuple(key for key in old_order if key in items) + tuple(
+            key for key in items if key not in self.items
+        )
+        if current_order != tuple(items):
+            self.view.set_children("", *items)
+        self.items = items
+        self._displayed = displayed
+        if not items:
             self.empty.place(relx=0.5, rely=0.55, anchor="center")
             return
         self.empty.place_forget()
-        if previous and previous[0] in self.items:
-            self.view.selection_set(previous[0])
-        elif select_first:
-            self.view.selection_set(next(iter(self.items)))
+        target = previous[0] if previous and previous[0] in items else (
+            next(iter(items)) if select_first else None
+        )
+        if target is not None and self.view.selection() != (target,):
+            self.view.selection_set(target)
 
     def selected(self):
         selection = self.view.selection()
