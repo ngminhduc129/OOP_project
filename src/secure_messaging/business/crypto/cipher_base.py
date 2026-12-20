@@ -15,10 +15,13 @@ from secure_messaging.infrastructure.exceptions import CryptoException
 class CipherBase(ICipher):
     """Lớp cơ sở triển khai Template Method cho các cipher cụ thể."""
 
-    def __init__(self, cipher_type: CipherType) -> None:
+    def __init__(self, cipher_type: CipherType, *, minimum: int = 1) -> None:
         if not isinstance(cipher_type, CipherType):
             raise CryptoException("Loại thuật toán không hợp lệ")
+        if type(minimum) is not int or minimum < 1:
+            raise CryptoException("Độ dài bản mã tối thiểu không hợp lệ")
         self._cipher_type = cipher_type
+        self._minimum = minimum
 
     @property
     def cipher_type(self) -> CipherType:
@@ -27,9 +30,7 @@ class CipherBase(ICipher):
 
     def encrypt(self, data: bytes) -> bytes:
         """Template Method: kiểm tra đầu vào -> hook -> kiểm tra đầu ra."""
-        self._validate_bytes(data, "Dữ liệu cần mã hóa")
-        if not data:
-            raise CryptoException("Dữ liệu cần mã hóa không được rỗng")
+        self.validate_input(data, decrypting=False)
         ciphertext = self.do_encrypt(data)
         self._validate_bytes(ciphertext, "Bản mã")
         if not ciphertext:
@@ -38,12 +39,7 @@ class CipherBase(ICipher):
 
     def decrypt(self, ciphertext: bytes) -> bytes:
         """Template Method: kiểm tra độ dài tối thiểu -> hook."""
-        self._validate_bytes(ciphertext, "Bản mã")
-        minimum = self._min_ciphertext_length()
-        if len(ciphertext) < minimum:
-            raise CryptoException(
-                f"Bản mã không hợp lệ: cần tối thiểu {minimum} byte, nhận {len(ciphertext)} byte"
-            )
+        self.validate_input(ciphertext, decrypting=True)
         plaintext = self.do_decrypt(ciphertext)
         self._validate_bytes(plaintext, "Bản rõ")
         return plaintext
@@ -56,9 +52,15 @@ class CipherBase(ICipher):
     def do_decrypt(self, ciphertext: bytes) -> bytes:
         """Hook giải mã do lớp con cài đặt."""
 
-    @abstractmethod
-    def _min_ciphertext_length(self) -> int:
-        """Độ dài tối thiểu (byte) của một bản mã hợp lệ theo định dạng của lớp con."""
+    def validate_input(self, data: bytes, *, decrypting: bool) -> None:
+        """Validate before either hook, using the minimum supplied at construction."""
+        self._validate_bytes(data, "Bản mã" if decrypting else "Dữ liệu cần mã hóa")
+        if decrypting and len(data) < self._minimum:
+            raise CryptoException(
+                f"Bản mã không hợp lệ: cần tối thiểu {self._minimum} byte, nhận {len(data)} byte"
+            )
+        if not decrypting and not data:
+            raise CryptoException("Dữ liệu cần mã hóa không được rỗng")
 
     @staticmethod
     def _validate_bytes(value: object, name: str) -> None:

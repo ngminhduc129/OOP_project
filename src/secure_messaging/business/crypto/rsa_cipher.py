@@ -36,11 +36,14 @@ class RsaCipher(CipherBase):
     """RSA hybrid (RSA-OAEP-SHA256 + AES-256-GCM)."""
 
     def __init__(self, key_pair: Any) -> None:
-        super().__init__(CipherType.RSA)
+        def minimum(key):
+            return WRAPPED_LENGTH_SIZE + key.key_size // 8 + NONCE_SIZE + TAG_SIZE
+
         if isinstance(key_pair, VerificationKey):
             key = load_public_key(key_pair.export())
             if not isinstance(key, rsa.RSAPublicKey) or key.key_size < MIN_RSA_KEY_BITS:
                 raise CryptoException("Cần khóa công khai RSA hợp lệ.")
+            super().__init__(CipherType.RSA, minimum=minimum(key))
             self._key_pair, self._public_key, self._private_key = None, key, None
             return
         try:
@@ -62,6 +65,7 @@ class RsaCipher(CipherBase):
         if private_key.public_key().public_numbers() != public_key.public_numbers():
             raise CryptoException("Khóa công khai không khớp với khóa riêng")
 
+        super().__init__(CipherType.RSA, minimum=minimum(public_key))
         self._key_pair = key_pair
         self._public_key = public_key
         self._private_key = private_key
@@ -116,6 +120,3 @@ class RsaCipher(CipherBase):
         if len(aes_key) != AES_KEY_SIZE:
             raise CryptoException("Khóa AES giải bọc không hợp lệ")
         return AesCipher(aes_key).decrypt(body)
-
-    def _min_ciphertext_length(self) -> int:
-        return WRAPPED_LENGTH_SIZE + self._public_key.key_size // 8 + NONCE_SIZE + TAG_SIZE

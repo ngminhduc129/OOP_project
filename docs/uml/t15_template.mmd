@@ -1,0 +1,16 @@
+classDiagram
+    ICipher <|.. CipherBase
+    class CipherBase {
+        <<Abstract>>
+        -int _minimum
+        +encrypt(data)
+        +decrypt(ciphertext)
+        +validate_input(data, decrypting)
+        +do_encrypt(data)*
+        +do_decrypt(ciphertext)*
+    }
+    CipherBase <|-- AesCipher
+    CipherBase <|-- ChaCha20Cipher
+    CipherBase <|-- RsaCipher
+    CipherBase <|-- EccCipher
+    note for CipherBase "Constructors supply the minimum. RSA derives it from the actual key size."

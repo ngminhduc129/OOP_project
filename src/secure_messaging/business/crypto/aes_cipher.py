@@ -23,7 +23,7 @@ class AesCipher(CipherBase):
     """AES-GCM với khóa AES-128/192/256 và nonce 96 bit."""
 
     def __init__(self, key: bytes) -> None:
-        super().__init__(CipherType.AES)
+        super().__init__(CipherType.AES, minimum=NONCE_SIZE + TAG_SIZE)
         if not isinstance(key, bytes):
             raise CryptoException("Khóa AES phải là kiểu bytes")
         if len(key) not in VALID_KEY_SIZES:
@@ -66,6 +66,3 @@ class AesCipher(CipherBase):
             raise CryptoException(
                 "Bản mã AES-GCM không vượt qua kiểm tra toàn vẹn (sai khóa hoặc bị sửa) - QT3"
             ) from exc
-
-    def _min_ciphertext_length(self) -> int:
-        return NONCE_SIZE + TAG_SIZE

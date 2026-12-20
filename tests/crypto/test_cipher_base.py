@@ -18,7 +18,7 @@ class RecordingCipher(CipherBase):
     """Cipher giả ghi lại thứ tự gọi hook để kiểm chứng Template Method."""
 
     def __init__(self) -> None:
-        super().__init__(CipherType.AES)
+        super().__init__(CipherType.AES, minimum=4)
         self.calls: list[str] = []
 
     def do_encrypt(self, data: bytes) -> bytes:
@@ -28,9 +28,6 @@ class RecordingCipher(CipherBase):
     def do_decrypt(self, ciphertext: bytes) -> bytes:
         self.calls.append("do_decrypt")
         return ciphertext[4:]
-
-    def _min_ciphertext_length(self) -> int:
-        return 4
 
 
 def test_icipher_is_abstract() -> None:
@@ -98,9 +95,6 @@ def test_cipher_base_rejects_invalid_cipher_type() -> None:
         def do_decrypt(self, ciphertext: bytes) -> bytes:
             return ciphertext
 
-        def _min_ciphertext_length(self) -> int:
-            return 0
-
     with pytest.raises(CryptoException):
         InvalidTypeCipher("AES")  # type: ignore[arg-type]
 
@@ -109,3 +103,17 @@ def test_subclass_only_overrides_hooks() -> None:
     """Lớp con không được override encrypt/decrypt: kiểm tra qua MRO."""
     assert RecordingCipher.encrypt is CipherBase.encrypt
     assert RecordingCipher.decrypt is CipherBase.decrypt
+
+
+def test_production_ciphers_share_both_templates_and_input_validation():
+    from secure_messaging.business.crypto.aes_cipher import AesCipher
+    from secure_messaging.business.crypto.chacha20_cipher import ChaCha20Cipher
+    from secure_messaging.business.crypto.ecc_cipher import EccCipher
+    from secure_messaging.business.crypto.rsa_cipher import RsaCipher
+
+    assert CipherBase.__abstractmethods__ == {"do_encrypt", "do_decrypt"}
+    for concrete in (AesCipher, ChaCha20Cipher, EccCipher, RsaCipher):
+        assert concrete.encrypt is CipherBase.encrypt
+        assert concrete.decrypt is CipherBase.decrypt
+        assert concrete.validate_input is CipherBase.validate_input
+        assert "_min_ciphertext_length" not in vars(concrete)

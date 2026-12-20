@@ -42,7 +42,7 @@ class EccCipher(CipherBase):
     """ECIES với ECDH P-256, HKDF-SHA256 và AES-256-GCM."""
 
     def __init__(self, key_pair: Any, curve: EllipticCurve | None = None) -> None:
-        super().__init__(CipherType.ECC)
+        super().__init__(CipherType.ECC, minimum=UNCOMPRESSED_POINT_SIZE + NONCE_SIZE + TAG_SIZE)
         self._curve = curve if curve is not None else EllipticCurve.named("P-256")
 
         if isinstance(key_pair, VerificationKey):
@@ -135,6 +135,3 @@ class EccCipher(CipherBase):
 
         shared_key = self.derive_shared_key(self._private_key, ephemeral_public)
         return AesCipher(shared_key).decrypt(body)
-
-    def _min_ciphertext_length(self) -> int:
-        return UNCOMPRESSED_POINT_SIZE + NONCE_SIZE + TAG_SIZE

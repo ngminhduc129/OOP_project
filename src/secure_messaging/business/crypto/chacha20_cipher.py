@@ -26,7 +26,7 @@ class ChaCha20Cipher(CipherBase):
     """ChaCha20-Poly1305 với khóa 256 bit và nonce 96 bit."""
 
     def __init__(self, key: bytes) -> None:
-        super().__init__(CipherType.CHACHA20)
+        super().__init__(CipherType.CHACHA20, minimum=NONCE_SIZE + TAG_SIZE)
         if not isinstance(key, bytes):
             raise CryptoException("Khóa ChaCha20 phải là kiểu bytes")
         if len(key) != KEY_SIZE:
@@ -51,6 +51,3 @@ class ChaCha20Cipher(CipherBase):
             raise CryptoException(
                 "Bản mã ChaCha20-Poly1305 không vượt qua kiểm tra toàn vẹn"
             ) from exc
-
-    def _min_ciphertext_length(self) -> int:
-        return NONCE_SIZE + TAG_SIZE

@@ -33,7 +33,7 @@ T11|1|C|8|0|M|todo|Sơ đồ package 5 tầng và quy tắc chiều gọi: Giao 
 T12|1|B|15|0|M|todo|Thống nhất Coding Convention (PascalCase, _camelCase, commit feat/fix/test/docs) và lịch họp 15 phút hàng tuần|Ghi trong README/.editorconfig
 T13|2|D|2|1|H|todo|Cài BigIntCalculator: ModPow, ModInverse, ModSqrt, Gcd, Miller-Rabin, GeneratePrime|Chạy đúng TC01–TC04
 T14|2|D|18|1|H|todo|Viết test BigIntCalculator (TC01–TC04)|4 test pass
-T15|2|D|14|1|H|todo|Cài ICipher, CipherType, CipherBase (Template Method: Encrypt → ValidateInput → DoEncrypt)|Lớp con chỉ override DoEncrypt/DoDecrypt
+T15|2|D|14|1|H|review|Cài ICipher, CipherType, CipherBase (Template Method: Encrypt → ValidateInput → DoEncrypt)|Lớp con chỉ override DoEncrypt/DoDecrypt
 T16|2|D|3|1|H|todo|Cài AesCipher (khóa 16/24/32 byte, nonce mới mỗi lần, GCM phát hiện sửa bản mã) → QT1, QT2, QT3|Chạy đúng TC05–TC08
 T17|2|D|18|1|H|todo|Viết test AES (vector FIPS-197, khóa sai độ dài, bản mã bị sửa, nonce khác nhau)|TC05–TC08 pass
 T18|2|C|13|2|H|todo|Cài AsymmetricKey, PublicKey, PrivateKey, KeyPair: private, kiểm tra hợp lệ, Wipe, GetMaterial internal|Không có API public xuất khóa riêng (TC14)
