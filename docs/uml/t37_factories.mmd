@@ -1,0 +1,11 @@
+classDiagram
+    DocumentPages ..> CryptoContextFactory : signing_options
+    ConsoleMenu ..> CryptoContextFactory : signing_options
+    DocumentPages ..> CipherFactory : encryption_label
+    DocumentService ..> CipherFactory : create_asymmetric
+    DocumentService ..> CryptoContextFactory : create_signer
+    KeyService ..> KeyPairFactory : generate_key_pair
+    CipherFactory ..> ICipher : creates
+    CryptoContextFactory ..> ISigner : creates
+    SecureMessenger --> ICipher : set_cipher
+    SecureMessenger --> ISigner : set_signer

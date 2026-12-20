@@ -55,7 +55,7 @@ T33|4|C|11|2|H|todo|Cài AuditLogger (Observer) và sự kiện MessageProcessed
 T34|4|C|18|2|M|todo|Viết test ECDSA, Observer, phân quyền (TC20, TC21, TC23, TC24)|4 test pass
 T35|4|D|9|1|M|todo|Viết lý do chọn Strategy, Factory (+ Template Method)|Mỗi mẫu có lý do gắn với bài toán
 T36|4|C|9|2|M|todo|Viết lý do chọn Repository, Observer|Mỗi mẫu có lý do gắn với bài toán
-T37|5|D|11|1|H|todo|Cài CipherFactory (CreateSymmetric/CreateAsymmetric); Strategy đổi thuật toán lúc chạy|Không có if/else theo tên thuật toán ngoài Factory
+T37|5|D|11|1|H|review|Cài CipherFactory (CreateSymmetric/CreateAsymmetric); Strategy đổi thuật toán lúc chạy|Không có if/else theo tên thuật toán ngoài Factory
 T38|5|C|4|2|H|todo|Cài SecureMessenger (Context/Facade), ConsoleMenu, AdminMenu với kiểm tra vai trò|Giao diện không chứa logic nghiệp vụ; chạy TC24
 T39|5|C|4|2|M|todo|Bảng phân quyền Người dùng/Quản trị viên → hàm điều khiển; ranh giới giao diện/nghiệp vụ|Khớp UC1–UC8
 T40|5|D|12|1|H|todo|Mở rộng: thêm ChaCha20Cipher và đăng ký vào Factory, không sửa code cũ; ghi đánh giá Strategy/Factory|Commit riêng chỉ thêm file mới và 1 dòng đăng ký

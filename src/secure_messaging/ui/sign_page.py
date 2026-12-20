@@ -11,6 +11,7 @@ from tkinter import filedialog, simpledialog
 from secure_messaging.business.signing.document_payload import MAX_DOCUMENT_BYTES
 from secure_messaging.entities.multiuser import stamp, utc_now
 from secure_messaging.infrastructure.exceptions import CryptoException
+from secure_messaging.services.crypto_context_factory import CryptoContextFactory
 from secure_messaging.ui import theme
 from secure_messaging.ui.components import (
     AutoScrollbar,
@@ -223,7 +224,7 @@ class SignPage:
         if self.key_usable:
             self.fingerprint = sha256(self.key.public_der).hexdigest()
             self.key_name.configure(text=f"{self.w.account.name}  ·  @{self.w.account.id}")
-            self.algo.configure(text="RSA-PSS" if self.key.algorithm == "RSA" else "ECDSA")
+            self.algo.configure(text=CryptoContextFactory.signing_options(self.key.algorithm)[0])
             self.algo.pack(side="left", padx=(0, theme.S4))
             self.hash_algo.pack(side="left")
             groups = ":".join(self.fingerprint[i : i + 4] for i in range(0, 12, 4))

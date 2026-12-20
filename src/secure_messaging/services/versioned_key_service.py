@@ -7,7 +7,6 @@ from uuid import uuid4
 
 from cryptography.hazmat.primitives import serialization
 
-from secure_messaging.business.arithmetic.elliptic_curve import EllipticCurve
 from secure_messaging.entities.keys import KeyPair, PublicKey
 from secure_messaging.entities.multiuser import KeyVersion, stamp, utc_now
 from secure_messaging.infrastructure.exceptions import CryptoException
@@ -65,11 +64,7 @@ class KeyService:
             secret = _password(password, confirmation)
             # Keep key generation outside the writer lock. Both grants and latest ID
             # can change while the private key is being generated and encrypted.
-            if algorithm == "ECC":
-                validator = EllipticCurve.named("P-256").validate_public_key
-                pair = generate_key_pair(algorithm, bits, days, validate_ecc_point=validator)
-            else:
-                pair = generate_key_pair(algorithm, bits, days)
+            pair = generate_key_pair(algorithm, bits, days)
             try:
                 pem, der = pair.private.export_encrypted(secret), pair.public.export()
             finally:

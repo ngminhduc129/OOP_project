@@ -5,12 +5,13 @@ from base64 import b64decode, b64encode
 from datetime import datetime
 from tkinter import messagebox, simpledialog, ttk
 
-from secure_messaging.business.signing.signers import EcdsaSigner, RsaSigner
 from secure_messaging.entities.cipher_type import CipherType
 from secure_messaging.entities.identity import DigitalSignature
 from secure_messaging.entities.keys import VerificationKey
 from secure_messaging.infrastructure.exceptions import CryptoException
 from secure_messaging.services.cipher_factory import CipherFactory
+from secure_messaging.services.crypto_context_factory import CryptoContextFactory
+from secure_messaging.services.key_pair_factory import KeyPairFactory
 from secure_messaging.ui.branding import brand_label
 
 PAPER, WHITE, INK, MUTED = "#f4f5ef", "#ffffff", "#192e2a", "#4c625d"
@@ -193,7 +194,7 @@ class Desktop:
 
     def generate(self):
         kind = self.key_kind.get()
-        pair = self.keys.generate(self.user.name, kind, self.config.get("key_size") if kind == "RSA" else None)
+        pair = self.keys.generate(self.user.name, kind, KeyPairFactory.configured_bits(kind, self.config.get("key_size")))
         try:
             self.keys.save(self.user.name, pair)
             self.remember(self.user.name, pair.public)
@@ -259,7 +260,7 @@ class Desktop:
             raise ValueError("Hãy nhập văn bản cần ký.")
         owner = self.user.name
         public = self.public_keys.get(owner) or self.keys.get(owner).public
-        self.msg.set_signer(RsaSigner() if public.algorithm == "RSA" else EcdsaSigner())
+        self.msg.set_signer(CryptoContextFactory.legacy_signer(public.algorithm))
         sig = self.msg.sign(data, owner)
         self.public_keys[owner] = public
         self.verify_material.set(b64encode(public.export()).decode())
@@ -287,7 +288,7 @@ class Desktop:
         if not material:
             raise ValueError("Hãy dán khóa công khai của người ký trước khi xác minh.")
         public = self.parse_verification_key(material)
-        self.msg.set_signer(RsaSigner() if public.algorithm == "RSA" else EcdsaSigner())
+        self.msg.set_signer(CryptoContextFactory.legacy_signer(public.algorithm))
         ok = self.msg.verify(self.read(self.document).encode(), sig, public)
         self.notice("Hợp lệ · Chữ ký khớp với văn bản." if ok else
                     "Không hợp lệ · Chữ ký không khớp với văn bản hoặc khóa.", not ok)
@@ -313,7 +314,8 @@ class Desktop:
     def crypt(self, encrypt):
         kind = CipherType(self.kind.get())
         if kind in CipherFactory.supported_symmetric():
-            lengths = "32, 48 hoặc 64" if kind == CipherType.AES else "64"
+            options = [str(size // 4) for size in CipherFactory.symmetric_bits(kind.value)]
+            lengths = " hoặc ".join([", ".join(options[:-1]), options[-1]]) if len(options) > 1 else options[0]
             raw = simpledialog.askstring("Khóa đối xứng", f"Nhập khóa gồm {lengths} ký tự hex (0–9, A–F).\n"
                                          "Dùng lại đúng khóa này khi giải mã.",
                                          show="•", parent=self.root)
