@@ -1,0 +1,11 @@
+classDiagram
+    KeyService --> IKeyRepository
+    KeyService --> IPrivateKeyReader
+    IKeyRepository <|.. FileKeyRepository
+    IPrivateKeyReader <|.. FileKeyRepository
+    FileKeyRepository <|-- InMemoryVersionedKeyRepository
+    InMemoryVersionedKeyRepository --> InMemoryExchangeDatabase
+    ExchangeDatabase <|-- InMemoryExchangeDatabase
+    SqliteUnitOfWork <|-- ExchangeDatabase
+    KeyService --> AuditLogger
+    note for InMemoryExchangeDatabase "One volatile schema for accounts, keys, transfers and audit. Close after use."
