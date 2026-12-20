@@ -21,8 +21,8 @@ from secure_messaging.services.crypto_context_factory import CryptoContextFactor
 from secure_messaging.services.exchange_audit import ExchangeAudit
 
 MAX_PACKAGE = 4 * MAX_DOCUMENT_BYTES // 3 + 16384
-_SIGNERS = {"RSA": "RSA-PSS", "ECC": "ECDSA"}
-_SYMMETRIC = {"AES", "CHACHA20"}
+_SYMMETRIC = frozenset(kind.value for kind in CipherFactory.supported_symmetric())
+_ASYMMETRIC = frozenset(kind.value for kind in CipherFactory.supported_asymmetric())
 _HEADER = {"format", "algorithm", "key_id", "created_at"}
 
 
@@ -62,7 +62,7 @@ def _parse(raw, *, signature=False):
         if at.tzinfo is None or stamp(at) != obj["created_at"]:
             raise ValueError
         if signature:
-            if obj["algorithm"] not in {"RSA-PSS", "ECDSA"} or not re.fullmatch(
+            if obj["algorithm"] not in CryptoContextFactory.legacy_names() or not re.fullmatch(
                 "[0-9a-f]{64}", obj["sha256"]
             ):
                 raise ValueError
@@ -71,7 +71,7 @@ def _parse(raw, *, signature=False):
             if obj["recipient"] or obj["key_id"]:
                 raise ValueError
             return obj, value
-        elif obj["algorithm"] in _SIGNERS:
+        elif obj["algorithm"] in _ASYMMETRIC:
             owner = obj["recipient"]
         else:
             raise ValueError
@@ -107,7 +107,7 @@ class CryptoToolService:
         self._keys, self._clock = keys, clock
 
     def _recipient(self, conn, owner):
-        row = self._accounts.get(conn, owner)
+        row = self._accounts.find_account(conn, owner)
         if not row or not row["active"]:
             raise CryptoException("Tài khoản nhận không hoạt động hoặc không tồn tại.")
 
@@ -138,7 +138,7 @@ class CryptoToolService:
     def encrypt(self, token, algorithm, data, *, key=None, recipient=None):
         with self._operation(token, "encrypt") as op:
             _data(data)
-            if algorithm not in (*_SYMMETRIC, "RSA", "ECC"):
+            if algorithm not in (*_SYMMETRIC, *_ASYMMETRIC):
                 raise CryptoException("Thuật toán không hợp lệ.")
             op.algorithm = algorithm
             messenger = self._crypto.create_context(op.observer, op.actor.id)
@@ -208,7 +208,7 @@ class CryptoToolService:
             _data(data)
             with self._db.transaction() as conn:
                 op.version, pem = self._keys.private_material(conn, op.actor, None, purpose="sign")
-            signer = self._crypto.create_signer(1, _SIGNERS[op.version.algorithm])
+            signer = self._crypto.legacy_signer(op.version.algorithm)
             op.at, op.algorithm = stamp(self._clock()), signer.algorithm
             header = {
                 "format": "CryptoLab/signature/1",
@@ -244,7 +244,7 @@ class CryptoToolService:
                 op.algorithm += " (external)"
                 public = VerificationKey(public_der)
             messenger = self._crypto.create_context(op.observer, op.actor.id)
-            messenger.set_signer(self._crypto.create_signer(1, _SIGNERS[public.algorithm]))
+            messenger.set_signer(self._crypto.legacy_signer(public.algorithm))
             sig = DigitalSignature(raw, owner, header["algorithm"], datetime.fromisoformat(op.at))
             valid = compare_digest(
                 HashService.sha256(data).hex(), header["sha256"]

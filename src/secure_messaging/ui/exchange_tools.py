@@ -7,6 +7,7 @@ from pathlib import Path
 from tkinter import filedialog, ttk
 
 from secure_messaging.business.signing.document_payload import MAX_DOCUMENT_BYTES
+from secure_messaging.services.cipher_factory import CipherFactory
 from secure_messaging.services.crypto_tools import MAX_PACKAGE
 from secure_messaging.ui import theme
 from secure_messaging.ui.exchange_documents import save_new
@@ -323,12 +324,14 @@ class ToolPages:
             asym.pack_forget()
             sizes.pack_forget()
             suffix.pack_forget()
-            if ALGORITHMS[algorithm.get()] in ("AES", "CHACHA20"):
-                if algorithm.get() == "AES-GCM":
+            choices = CipherFactory.symmetric_bits(ALGORITHMS[algorithm.get()])
+            if choices:
+                if len(choices) > 1:
+                    sizes.configure(values=tuple(map(str, choices)))
                     sizes.pack(side="left", padx=5)
                     suffix.pack(side="left")
                 else:
-                    bits.set("256")
+                    bits.set(str(choices[0]))
                 sym.pack(fill="x")
                 random_key()
             else:
@@ -342,7 +345,7 @@ class ToolPages:
             value = src.snapshot()
             target = owner.get()
             raw = None
-            if algo in ("AES", "CHACHA20"):
+            if CipherFactory.symmetric_bits(algo):
                 raw = read_hex(key.get())
                 if len(raw) * 8 != int(bits.get()):
                     raise ValueError(

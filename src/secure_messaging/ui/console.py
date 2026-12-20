@@ -3,11 +3,12 @@ from base64 import b64decode, b64encode
 from datetime import datetime
 from getpass import getpass
 
-from secure_messaging.business.signing.signers import EcdsaSigner, RsaSigner
 from secure_messaging.entities.cipher_type import CipherType
 from secure_messaging.entities.identity import DigitalSignature
 from secure_messaging.infrastructure.exceptions import CryptoException
 from secure_messaging.services.cipher_factory import CipherFactory
+from secure_messaging.services.crypto_context_factory import CryptoContextFactory
+from secure_messaging.services.key_pair_factory import KeyPairFactory
 
 
 class ConsoleMenu:
@@ -18,7 +19,7 @@ class ConsoleMenu:
     def generate(self):
         algorithm = input("RSA / ECC: ").strip().upper()
         pair = self._keys.generate(self._user.name, algorithm,
-                                   self._config.get("key_size") if algorithm == "RSA" else None)
+                                   KeyPairFactory.configured_bits(algorithm, self._config.get("key_size")))
         try:
             self._keys.save(self._user.name, pair)
         finally:
@@ -47,7 +48,7 @@ class ConsoleMenu:
 
     def handle_sign(self):
         public = self._keys.get(self._user.name).public
-        self._messenger.set_signer(RsaSigner() if public.algorithm == "RSA" else EcdsaSigner())
+        self._messenger.set_signer(CryptoContextFactory.legacy_signer(public.algorithm))
         sig = self._messenger.sign(input("Văn bản: ").encode(), self._user.name)
         print(json.dumps({"value": sig.to_base64(), "signer_id": sig.signer_id,
                               "algorithm": sig.algorithm, "created_at": sig.created_at.isoformat()}))
@@ -58,7 +59,7 @@ class ConsoleMenu:
         sig = DigitalSignature(b64decode(raw["value"], validate=True), raw["signer_id"],
                                raw["algorithm"], datetime.fromisoformat(raw["created_at"]))
         public = self._keys.get(sig.signer_id).public
-        self._messenger.set_signer(RsaSigner() if public.algorithm == "RSA" else EcdsaSigner())
+        self._messenger.set_signer(CryptoContextFactory.legacy_signer(public.algorithm))
         print("Hợp lệ" if self._messenger.verify(data, sig, public) else "Không hợp lệ")
 
     def revoke_key(self):

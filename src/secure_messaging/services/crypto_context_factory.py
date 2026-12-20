@@ -1,5 +1,7 @@
 """Build a fresh set of cryptographic strategies and observers per operation."""
 
+from typing import ClassVar
+
 from secure_messaging.business.signing.signers import (
     EcdsaP256Signer,
     EcdsaSigner,
@@ -14,14 +16,34 @@ from secure_messaging.services.messenger import SecureMessenger
 
 
 def signing_profile(key_type, hash_algorithm="SHA256"):
-    if key_type == "RSA" and hash_algorithm in ("SHA256", "SHA384", "SHA512"):
-        return "RSA-PSS-" + hash_algorithm
-    if key_type == "ECC" and hash_algorithm == "SHA256":
-        return "ECDSA-P256-SHA256"
-    raise CryptoException("Cấu hình ký không phù hợp với khóa.")
+    name, choices = CryptoContextFactory.signing_options(key_type)
+    if hash_algorithm not in tuple(choice.replace("-", "") for choice in choices):
+        raise CryptoException("Cấu hình ký không phù hợp với khóa.")
+    return ("ECDSA-P256" if name == "ECDSA" else name) + "-" + hash_algorithm
 
 
 class CryptoContextFactory:
+    _SIGNING: ClassVar[dict[str, tuple[str, tuple[str, ...]]]] = {
+        "RSA": ("RSA-PSS", ("SHA-256", "SHA-384", "SHA-512")),
+        "ECC": ("ECDSA", ("SHA-256",)),
+    }
+
+    @classmethod
+    def signing_options(cls, key_type):
+        try:
+            return cls._SIGNING[key_type]
+        except (KeyError, TypeError) as exc:
+            raise CryptoException("Cấu hình ký không phù hợp với khóa.") from exc
+
+    @classmethod
+    def legacy_signer(cls, key_type):
+        name, _ = cls.signing_options(key_type)
+        return cls.create_signer(1, name)
+
+    @classmethod
+    def legacy_names(cls):
+        return tuple(name for name, _ in cls._SIGNING.values())
+
     @staticmethod
     def create_context(observer, owner: str, pair: KeyPair | None = None) -> SecureMessenger:
         """Bind only an authorized signing key. Verification requires no private key."""

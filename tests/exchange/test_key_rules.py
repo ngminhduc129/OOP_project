@@ -245,3 +245,27 @@ def test_only_one_competing_rotation_can_replace_the_same_latest_id(portal, monk
     assert isinstance(failures[0], CryptoException) and "vừa thay đổi" in str(failures[0])
     versions = x.keys.list_own(alice)
     assert len(versions) == 2 and versions[0] == winners[0] and versions[1].id == old.id
+
+@pytest.mark.parametrize("rotate", [False, True])
+def test_t70_recheck_own_keys_immediately_before_version_write(portal, monkeypatch, rotate):
+    x, _, _, token = portal
+    if rotate:
+        x.keys.generate(token, "ECC", KEY, KEY)
+    before = x.keys.list_own(token)
+    checks = []
+    original = x.access.require_permission
+
+    def lose_grant(conn, session, permission):
+        if permission == Permission.OWN_KEYS:
+            checks.append(conn.in_transaction)
+            if len(checks) == 2:
+                raise PermissionError("grant changed")
+        return original(conn, session, permission)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(x.access, "require_permission", lose_grant)
+        patch.setattr(x.keys._versions, "save", lambda *a, **kw: pytest.fail("unauthorized save"))
+        with pytest.raises(PermissionError, match="grant changed"):
+            (x.keys.replace if rotate else x.keys.generate)(token, "ECC", KEY, KEY)
+    assert checks == [True, True]
+    assert x.keys.list_own(token) == before

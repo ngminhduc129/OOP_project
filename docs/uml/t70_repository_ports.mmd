@@ -1,0 +1,18 @@
+classDiagram
+    KeyService --> IKeyRepository : find / find_latest / save / revoke
+    KeyService --> IPrivateKeyReader : read_private
+    KeyService --> IKeyVersionReader : list_versions
+    FileKeyRepository ..|> IKeyRepository
+    FileKeyRepository ..|> IPrivateKeyReader
+    FileKeyRepository ..|> IKeyVersionReader
+    AccountService --> IAccountRepository
+    AccountService --> IAccountDirectory
+    AccountService --> IRoleReader
+    AccountService --> ISessionRevoker
+    AccessService --> IAccountRepository
+    AccessService --> IAccountDirectory
+    SqliteAccountRepository ..|> IAccountRepository
+    SqliteAccountRepository ..|> IAccountDirectory
+    SqliteAccountRepository ..|> IRoleReader
+    SqliteAccountRepository ..|> ISessionRevoker
+    note for KeyService "Check OWN_KEYS before find_latest and again before save(expected_latest_id)."

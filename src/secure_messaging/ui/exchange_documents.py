@@ -6,6 +6,8 @@ from tkinter import filedialog, simpledialog
 
 from secure_messaging.business.signing.document_payload import MAX_DOCUMENT_BYTES
 from secure_messaging.infrastructure.exceptions import CryptoException
+from secure_messaging.services.cipher_factory import CipherFactory
+from secure_messaging.services.crypto_context_factory import CryptoContextFactory
 from secure_messaging.ui import theme
 from secure_messaging.ui.components import SecondaryButton, SegmentedControl
 from secure_messaging.ui.exchange_console import _REASONS, _STATUS
@@ -134,13 +136,12 @@ class DocumentPages:
 
             sender_ready = True
             send_button.state(("!disabled",))
-            allowed = ("SHA-256", "SHA-384", "SHA-512") if signer.algorithm == "RSA" else ("SHA-256",)
+            alg, allowed = CryptoContextFactory.signing_options(signer.algorithm)
             hashes.configure(state="readonly", values=allowed)
             if hashes.get() not in allowed:
                 hashes.set(allowed[0])
             summary.set("Khóa cá nhân", f"Sẵn sàng · {signer.algorithm}")
             show_summary()
-            alg = "RSA-PSS" if signer.algorithm == "RSA" else "ECDSA"
             if not recipient.get().strip():
                 route.configure(text=f"Ký {alg} · Chọn người nhận để xem cách mã hóa.", fg=GREEN)
             elif receiver is None:
@@ -148,7 +149,7 @@ class DocumentPages:
                     text="Không tìm thấy khóa công khai đang hiệu lực của người nhận.", fg=AMBER
                 )
             else:
-                mode_name = "RSA hybrid" if receiver.algorithm == "RSA" else "ECC · ECIES"
+                mode_name = CipherFactory.encryption_label(receiver.algorithm)
                 route.configure(text=f"Ký {alg}    →    Mã hóa {mode_name}", fg=GREEN)
 
         def preview(*_):

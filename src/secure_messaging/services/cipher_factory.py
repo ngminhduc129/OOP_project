@@ -29,6 +29,22 @@ class CipherFactory:
     _symmetric_creators: ClassVar[dict[CipherType, SymmetricCreator]] = {}
     _asymmetric_creators: ClassVar[dict[CipherType, AsymmetricCreator]] = {}
 
+    @staticmethod
+    def symmetric_bits(algorithm: str) -> tuple[int, ...]:
+        return {"AES": (128, 192, 256), "CHACHA20": (256,)}.get(algorithm, ())
+
+    @classmethod
+    def asymmetric_kind(cls, algorithm: str) -> CipherType:
+        for kind in cls.supported_asymmetric():
+            if kind.value == algorithm:
+                return kind
+        raise CryptoException("Thuật toán khóa không được hỗ trợ.")
+
+    @classmethod
+    def encryption_label(cls, algorithm: str) -> str:
+        kind = cls.asymmetric_kind(algorithm)
+        return {CipherType.RSA: "RSA hybrid", CipherType.ECC: "ECC · ECIES"}[kind]
+
     @classmethod
     def register_symmetric(cls, cipher_type: CipherType, creator: SymmetricCreator) -> None:
         """Đăng ký cipher đối xứng (nhận khóa bytes)."""

@@ -6,7 +6,6 @@ from datetime import datetime
 from uuid import uuid4
 
 from secure_messaging.business.signing.document_payload import DocumentPayload, validate_document
-from secure_messaging.entities.cipher_type import CipherType
 from secure_messaging.entities.multiuser import (
     DocumentEnvelope,
     SendTransaction,
@@ -26,12 +25,6 @@ from secure_messaging.services.exchange_audit import AuditLogger
 from secure_messaging.services.versioned_key_service import KeyService
 
 _TRANSFER_ID = re.compile(r"[0-9a-f]{32}")
-
-
-def _cipher_type(version):
-    if version.algorithm not in ("RSA", "ECC"):
-        raise CryptoException("Thuật toán khóa không được hỗ trợ.")
-    return CipherType(version.algorithm)
 
 
 class DocumentService:
@@ -92,7 +85,7 @@ class DocumentService:
                 if recipient_status is not None:
                     outcome = replace(outcome, recipient=recipient)
                 recipient_key = self._recipient_key(conn, recipient, recipient_status)
-                kind = _cipher_type(recipient_key)
+                kind = CipherFactory.asymmetric_kind(recipient_key.algorithm)
                 outcome = replace(
                     outcome, recipient_key_id=recipient_key.id, encryption_algorithm=kind.value
                 )
@@ -225,7 +218,7 @@ class DocumentService:
         with self._db.transaction() as conn:
             snapshot = self._receive_snapshot(conn, token, transfer_id, op)
         tx, envelope, rk, pem = snapshot
-        kind = _cipher_type(rk)
+        kind = CipherFactory.asymmetric_kind(rk.algorithm)
         if kind.value != tx.encryption_algorithm:
             raise CryptoException("Thuật toán trong gói không khớp phiên bản khóa.")
         pair = self._keys.unlock(rk, pem, key_password)

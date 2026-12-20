@@ -7,12 +7,15 @@ from uuid import uuid4
 
 from cryptography.hazmat.primitives import serialization
 
-from secure_messaging.business.arithmetic.elliptic_curve import EllipticCurve
 from secure_messaging.entities.keys import KeyPair, PublicKey
 from secure_messaging.entities.multiuser import KeyVersion, stamp, utc_now
 from secure_messaging.infrastructure.exceptions import CryptoException
 from secure_messaging.infrastructure.key_errors import KeyExpiredException, KeyRevokedException
-from secure_messaging.infrastructure.versioned_keys import IPrivateKeyReader
+from secure_messaging.infrastructure.versioned_keys import (
+    IKeyRepository,
+    IKeyVersionReader,
+    IPrivateKeyReader,
+)
 from secure_messaging.services.access_service import Permission
 from secure_messaging.services.account_service import normalize_id
 from secure_messaging.services.exchange_audit import AuditLogger
@@ -36,7 +39,9 @@ class KeyService:
     def __init__(
         self, database, versions, access, clock=utc_now, *, audit=None, private_reader=None
     ):
-        self._db, self._versions, self._access, self._clock = database, versions, access, clock
+        self._db, self._access, self._clock = database, access, clock
+        self._versions: IKeyRepository = versions
+        self._history: IKeyVersionReader = versions
         self._private_reader: IPrivateKeyReader = (
             versions if private_reader is None else private_reader
         )
@@ -65,11 +70,7 @@ class KeyService:
             secret = _password(password, confirmation)
             # Keep key generation outside the writer lock. Both grants and latest ID
             # can change while the private key is being generated and encrypted.
-            if algorithm == "ECC":
-                validator = EllipticCurve.named("P-256").validate_public_key
-                pair = generate_key_pair(algorithm, bits, days, validate_ecc_point=validator)
-            else:
-                pair = generate_key_pair(algorithm, bits, days)
+            pair = generate_key_pair(algorithm, bits, days)
             try:
                 pem, der = pair.private.export_encrypted(secret), pair.public.export()
             finally:
@@ -158,7 +159,7 @@ class KeyService:
             op.subject = normalize_id(owner)
             with self._db.transaction(write=True) as conn:
                 actor = self._access.require_permission(conn, token, Permission.KEY_REVOKE)
-                versions = self._versions.list_versions(conn, op.subject)
+                versions = self._history.list_versions(conn, op.subject)
                 self._audit.append(conn, actor.id, "list_keys_for_revocation", op.subject)
                 return versions
 
@@ -168,7 +169,7 @@ class KeyService:
             self._db.transaction(write=True) as conn,
         ):
             actor = self._access.require_permission(conn, token, Permission.OWN_KEYS)
-            versions = self._versions.list_versions(conn, actor.id)
+            versions = self._history.list_versions(conn, actor.id)
             self._audit.append(conn, actor.id, "list_own_keys", actor.id)
             return versions
 

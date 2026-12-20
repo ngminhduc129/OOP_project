@@ -5,6 +5,7 @@ from pathlib import Path
 
 from secure_messaging.infrastructure.exceptions import CryptoException
 from secure_messaging.services.account_service import AccountService
+from secure_messaging.services.crypto_context_factory import CryptoContextFactory
 from secure_messaging.services.document_service import DocumentService
 from secure_messaging.services.exchange_audit import AuditLogger
 from secure_messaging.services.versioned_key_service import KeyService
@@ -182,11 +183,13 @@ class ConsoleMenu:
             name, data = "van-ban.txt", input("Văn bản: ").encode("utf-8")
         profile = "SHA256"
         signing_key = self._keys.list_own(self.token)
-        if any(key.algorithm == "RSA" and not key.retired_at for key in signing_key):
-            profile = (
-                input("RSA-PSS · SHA256 (mặc định), SHA384 hoặc SHA512: ").strip().upper()
-                or profile
-            )
+        current = next((key for key in signing_key if not key.retired_at), None)
+        if current:
+            signer_name, choices = CryptoContextFactory.signing_options(current.algorithm)
+            if len(choices) > 1:
+                options = ", ".join(choices)
+                prompt = f"{signer_name} · {options} (mặc định {choices[0]}): "
+                profile = input(prompt).strip().upper() or profile
         tx = self._documents.send(
             self.token, recipient, name, data, _secret(), hash_algorithm=profile.replace("-", "")
         )

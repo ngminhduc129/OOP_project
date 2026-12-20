@@ -52,7 +52,13 @@ class IPrivateKeyReader(Protocol):
     def read_private(self, conn: Connection, owner: str, key_id: str) -> bytes: ...
 
 
-class FileKeyRepository(IKeyRepository, IPrivateKeyReader):
+class IKeyVersionReader(Protocol):
+    """History queries return public metadata only, newest first."""
+
+    def list_versions(self, conn: Connection, owner: str) -> list[KeyVersion]: ...
+
+
+class FileKeyRepository(IKeyRepository, IPrivateKeyReader, IKeyVersionReader):
     """Account-backed SQLite-file repository, not the legacy directory adapter."""
 
     def __init__(self, uow: SqliteUnitOfWork | None = None):
