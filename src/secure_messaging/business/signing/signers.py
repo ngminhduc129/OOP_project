@@ -52,7 +52,7 @@ class _Signer:
         return True
 
 
-class RsaSigner(_Signer):
+class RsaSigner(_Signer, ISigner):
     algorithm = "RSA-PSS"
     key_type = "RSA"
 
@@ -70,7 +70,7 @@ class RsaSigner(_Signer):
         )
 
 
-class EcdsaSigner(_Signer):
+class EcdsaSigner(_Signer, ISigner):
     algorithm = "ECDSA"
     key_type = "ECC"
     params = (ec.ECDSA(utils.Prehashed(hashes.SHA256()), deterministic_signing=True),)

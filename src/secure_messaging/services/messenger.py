@@ -1,24 +1,32 @@
+from collections.abc import Callable
 from datetime import UTC, datetime
+from typing import TYPE_CHECKING
 
-from secure_messaging.business.signing.signers import HashService
+from secure_messaging.business.crypto.interfaces import ICipher
+from secure_messaging.business.signing.document_payload import DocumentPayload
+from secure_messaging.business.signing.signers import HashService, ISigner
 from secure_messaging.entities.identity import DigitalSignature
 from secure_messaging.infrastructure.exceptions import CryptoException
 from secure_messaging.infrastructure.key_errors import KeyRevokedException
+
+if TYPE_CHECKING:
+    from secure_messaging.services.exchange_audit import IMessageObserver
 
 
 class SecureMessenger:
     def __init__(self, keys, user):
         self._keys, self._user = keys, user
-        self._observers = []
-        self._cipher = self._signer = None
+        self._observers: list[IMessageObserver | Callable[[dict], None]] = []
+        self._cipher: ICipher | None = None
+        self._signer: ISigner | None = None
 
-    def subscribe(self, callback):
-        self._observers.append(callback)
+    def subscribe(self, observer: "IMessageObserver | Callable[[dict], None]") -> None:
+        self._observers.append(observer)
 
-    def set_cipher(self, cipher):
+    def set_cipher(self, cipher: ICipher | None) -> None:
         self._cipher = cipher
 
-    def set_signer(self, signer):
+    def set_signer(self, signer: ISigner | None) -> None:
         self._signer = signer
 
     def _operation(self, action, algorithm, perform):
@@ -41,8 +49,9 @@ class SecureMessenger:
             }
             if reason:
                 event["reason"] = reason
-            for observe in self._observers:
-                observe(event.copy())
+            for observer in self._observers:
+                notify = getattr(observer, "on_message_processed", observer)
+                notify(event.copy())
 
     def send(self, data):
         if self._cipher is None:
@@ -69,6 +78,15 @@ class SecureMessenger:
             return DigitalSignature(value, owner, signer.algorithm, datetime.now(UTC))
 
         return self._operation("sign", signer.algorithm, perform)
+
+    def sign_document(self, document, metadata):
+        data = DocumentPayload.signed_bytes(document.name, document.content, metadata)
+        signature = self.sign(data, metadata.sender_id, metadata.signing_algorithm)
+        return DocumentPayload(document.name, document.content, signature, metadata)
+
+    def verify_document(self, payload, public):
+        data = DocumentPayload.signed_bytes(payload.filename, payload.content, payload.metadata)
+        return self.verify(data, payload.signature, public)
 
     def verify(self, data, signature, public):
         signer = self._signer

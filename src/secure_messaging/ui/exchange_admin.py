@@ -22,10 +22,6 @@ from secure_messaging.ui.exchange_widgets import (
 ROLE_NAMES = {
     "user": "Người dùng",
     "admin": "Quản trị viên",
-    "auditor": "Xem nhật ký",
-    "key_officer": "Thu hồi khóa",
-    "account_manager": "Quản lý tài khoản",
-    "role_manager": "Gán vai trò",
 }
 ACTIONS = {
     "sign": "Ký dữ liệu",
@@ -106,7 +102,7 @@ class AdminPages:
 
     def users(self):
         w = self.w
-        accounts = w.exchange.accounts
+        accounts = w.accounts
         paragraph(w.body, "Chọn tài khoản để đổi tên hoặc thay đổi trạng thái truy cập.")
         account_list = surface(w.body, title="Danh sách tài khoản", expand=True)
         search = field(account_list, "Tìm theo tên hoặc mã tài khoản")
@@ -176,11 +172,11 @@ class AdminPages:
 
     def roles(self):
         w = self.w
-        accounts = w.exchange.accounts
+        accounts = w.accounts
         paragraph(
             w.body,
-            "Tra cứu tài khoản rồi chọn các quyền cần giữ. Đổi vai trò sẽ "
-            "kết thúc phiên đăng nhập hiện tại của người đó.",
+            "Tra cứu tài khoản để cấp hoặc gỡ vai trò Quản trị viên. Vai trò Người dùng "
+            "luôn được giữ. Đổi vai trò sẽ kết thúc mọi phiên của tài khoản đó.",
         )
         target = surface(w.body, title="Tra cứu tài khoản")
         owner = field(target, "Mã tài khoản", initial="alice" if w.sample else "")
@@ -213,7 +209,11 @@ class AdminPages:
                 w.notice("Hãy tra cứu đúng tài khoản trước khi lưu.", AMBER)
                 return
             wanted = [role for role, check in choices.items() if check.get()]
-            if not messagebox.askyesno("Xác nhận", f"Cập nhật vai trò của {loaded}?", parent=w.top):
+            if not messagebox.askyesno(
+                "Xác nhận",
+                f"Cập nhật vai trò của {loaded}? Vai trò cũ ngoài danh mục, nếu có, sẽ được bỏ.",
+                parent=w.top,
+            ):
                 return
             accounts.assign_roles(w.token, loaded, wanted)
             w.app.changed(w)
@@ -258,7 +258,7 @@ class AdminPages:
             if not owner.get().strip():
                 w.notice("Nhập mã chủ khóa và bấm Làm mới.", AMBER)
                 return
-            versions = w.exchange.keys.list_for_revocation(w.token, owner.get())
+            versions = w.key_service.list_for_revocation(w.token, owner.get())
             table.fill(
                 [
                     (
@@ -287,7 +287,7 @@ class AdminPages:
                 parent=w.top,
             ):
                 return
-            w.exchange.keys.revoke(w.token, key.owner, key.id)
+            w.key_service.revoke(w.token, key.owner, key.id)
             refresh()
             w.app.changed(w)
             w.notice(f"Đã thu hồi khóa của {key.owner}.")
@@ -432,7 +432,7 @@ class AdminPages:
 
         def refresh():
             cancel_search()
-            w.load_page_data(w.exchange.audit.read_all, render_events, clear_snapshot)
+            w.load_page_data(w.audit.read_all, render_events, clear_snapshot)
 
         table.view.bind("<<TreeviewSelect>>", select)
         search.trace_add("write", queue_search)

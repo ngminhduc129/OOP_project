@@ -7,14 +7,15 @@ from uuid import uuid4
 
 from cryptography.hazmat.primitives import serialization
 
-from secure_messaging.entities.keys import KeyPair, VerificationKey
+from secure_messaging.business.arithmetic.elliptic_curve import EllipticCurve
+from secure_messaging.entities.keys import KeyPair, PublicKey
 from secure_messaging.entities.multiuser import KeyVersion, stamp, utc_now
 from secure_messaging.infrastructure.exceptions import CryptoException
 from secure_messaging.infrastructure.key_errors import KeyExpiredException, KeyRevokedException
 from secure_messaging.infrastructure.versioned_keys import IPrivateKeyReader
 from secure_messaging.services.access_service import Permission
 from secure_messaging.services.account_service import normalize_id
-from secure_messaging.services.exchange_audit import ExchangeAudit
+from secure_messaging.services.exchange_audit import AuditLogger
 from secure_messaging.services.key_service import generate_key_pair
 
 _NEW = frozenset({"sign", "encrypt"})
@@ -31,7 +32,7 @@ def _password(value, confirmation=None):
     return value
 
 
-class VersionedKeyService:
+class KeyService:
     def __init__(
         self, database, versions, access, clock=utc_now, *, audit=None, private_reader=None
     ):
@@ -39,7 +40,7 @@ class VersionedKeyService:
         self._private_reader: IPrivateKeyReader = (
             versions if private_reader is None else private_reader
         )
-        self._audit = audit or ExchangeAudit(database, access, clock)
+        self._audit = audit or AuditLogger(database, access, clock)
 
     def generate(self, token, algorithm, password, confirmation, *, bits=None, days=365):
         return self._save(token, algorithm, password, confirmation, bits, days, replace=False)
@@ -64,7 +65,11 @@ class VersionedKeyService:
             secret = _password(password, confirmation)
             # Keep key generation outside the writer lock. Both grants and latest ID
             # can change while the private key is being generated and encrypted.
-            pair = generate_key_pair(algorithm, bits, days)
+            if algorithm == "ECC":
+                validator = EllipticCurve.named("P-256").validate_public_key
+                pair = generate_key_pair(algorithm, bits, days, validate_ecc_point=validator)
+            else:
+                pair = generate_key_pair(algorithm, bits, days)
             try:
                 pem, der = pair.private.export_encrypted(secret), pair.public.export()
             finally:
@@ -99,19 +104,19 @@ class VersionedKeyService:
             key = self._versions.find_latest(conn, owner)
             if key is None or (key_id is not None and key.id != key_id):
                 raise CryptoException("Không tìm thấy đúng khóa hiện hành.")
-            at = stamp(self._clock())
+            now = stamp(self._clock())
         elif purpose in _HISTORICAL:
             if not key_id or not sent_at:
                 raise CryptoException("Thiếu mã khóa hoặc thời điểm của tài liệu.")
             key = self._versions.find(conn, owner, key_id)
             if key is None:
                 raise CryptoException("Không tìm thấy đúng phiên bản khóa lịch sử.")
-            at = sent_at
+            now = None
         else:
             raise ValueError("Unknown key purpose")
         if key.revoked:
             raise KeyRevokedException("Khóa đã bị thu hồi.")
-        if not key.valid_at(at):
+        if not key.is_usable_for(purpose, sent_at, now):
             raise KeyExpiredException("Khóa không có hiệu lực tại thời điểm yêu cầu.")
         return key
 
@@ -136,11 +141,8 @@ class VersionedKeyService:
         return pair
 
     @staticmethod
-    def public_material(version):
-        public = VerificationKey(version.public_der)
-        if public.algorithm != version.algorithm:
-            raise CryptoException("Thuật toán khóa công khai không khớp phiên bản.")
-        return public
+    def public_material(version) -> PublicKey:
+        return version.to_public_key()
 
     def lookup_public(self, token, owner):
         with self._audit.operation(token, "lookup_public_key", "key") as op:
@@ -176,7 +178,13 @@ class VersionedKeyService:
             if not isinstance(key_id, str) or not re.fullmatch(r"[0-9a-f]{32}", key_id):
                 raise CryptoException("Mã phiên bản khóa không hợp lệ.")
             op.subject = f"{owner}:{key_id}"
+            with self._db.transaction() as conn:
+                op.actor = self._access.require_permission(conn, token, Permission.KEY_REVOKE).id
             with self._db.transaction(write=True) as conn:
                 actor = self._access.require_permission(conn, token, Permission.KEY_REVOKE)
                 self._versions.revoke(conn, owner, key_id, revoked_at=stamp(self._clock()))
                 self._audit.append(conn, actor.id, "revoke_key", op.subject)
+
+
+# Preserve imports used by earlier versions of the account-backed application.
+VersionedKeyService = KeyService

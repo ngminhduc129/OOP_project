@@ -4,8 +4,11 @@ import json
 import re
 from base64 import b64decode, b64encode
 from binascii import Error as Base64Error
+from dataclasses import dataclass
+from datetime import datetime
 
-from secure_messaging.entities.multiuser import Document
+from secure_messaging.entities.identity import DigitalSignature
+from secure_messaging.entities.multiuser import Document, SendTransaction
 from secure_messaging.infrastructure.exceptions import CryptoException
 
 MAX_DOCUMENT_BYTES = 8 * 1024 * 1024
@@ -65,21 +68,56 @@ def _routing(transfer):
     }
 
 
+@dataclass(frozen=True)
+class DocumentPayload:
+    """Temporary plaintext package; its transfer provides the canonical metadata."""
+
+    filename: str
+    content: bytes
+    signature: DigitalSignature
+    metadata: SendTransaction
+
+    @property
+    def document(self) -> Document:
+        return Document(self.filename, self.content)
+
+    @staticmethod
+    def signed_bytes(filename: str, content: bytes, metadata: SendTransaction) -> bytes:
+        """QT7: bind raw content, UTF-8 name and routing with unambiguous byte lengths."""
+        if metadata.signing_format_version == 1:
+            return _legacy_bytes(metadata, Document(filename, content))
+        if metadata.signing_format_version != 2 or not re.fullmatch(
+            r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z",
+            metadata.sent_at,
+        ):
+            raise CryptoException("Định dạng hoặc thời điểm ký không hợp lệ.")
+        fields = (content, filename.encode(), *(s.encode() for s in _routing(metadata).values()))
+        return b"\x02" + b"".join(len(s).to_bytes(8, "big") + s for s in fields)
+
+    def encode(self) -> bytes:
+        if self.signature.algorithm != self.metadata.signing_algorithm:
+            raise CryptoException("Thuật toán chữ ký không khớp giao dịch.")
+        return pack(self.document, self.signature.value, self.metadata)
+
+    @classmethod
+    def decode(cls, raw: bytes, metadata: SendTransaction):
+        document, signature = unpack(raw, metadata)
+        if metadata.signing_algorithm is None:
+            raise CryptoException("Giao dịch thiếu cấu hình chữ ký.")
+        return cls(
+            document.name,
+            document.content,
+            DigitalSignature(
+                signature, metadata.sender_id, metadata.signing_algorithm,
+                datetime.fromisoformat(metadata.sent_at),
+            ),
+            metadata,
+        )
+
+
 def signed_bytes(transfer, document):
-    """QT7: bind raw content, UTF-8 name and routing with unambiguous byte lengths."""
-    if transfer.signing_format_version == 1:
-        return _legacy_bytes(transfer, document)
-    if transfer.signing_format_version != 2 or not re.fullmatch(
-        r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z",
-        transfer.sent_at,
-    ):
-        raise CryptoException("Định dạng hoặc thời điểm ký không hợp lệ.")
-    fields = (
-        document.content,
-        document.name.encode(),
-        *(s.encode() for s in _routing(transfer).values()),
-    )
-    return b"\x02" + b"".join(len(s).to_bytes(8, "big") + s for s in fields)
+    """Backwards-compatible interface for existing codec callers."""
+    return DocumentPayload.signed_bytes(document.name, document.content, transfer)
 
 
 def pack(document, signature, transfer):
@@ -118,7 +156,9 @@ def unpack(raw, transfer):
             value.pop("routing", None) != _routing(transfer)
             or value.pop("algorithm", None) != transfer.signing_algorithm
         ):
-            raise ValueError("Metadata mismatch")
+            raise CryptoException(
+                "Gói tài liệu không đúng định dạng: thông tin không khớp giao dịch đã lưu."
+            )
         if value.keys() != {"v", "name", "body", "signature"}:
             raise ValueError("Unexpected fields")
         signature = b64decode(value["signature"], validate=True)

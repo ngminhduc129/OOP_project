@@ -35,9 +35,14 @@ def label(parent, text, size=theme.SMALL, color=INK, bold=False, **opts):
 
 
 def paragraph(parent, text, color=MUTED, size=theme.SMALL, bold=False, pady=(0, theme.S8)):
+    def wrap(event):
+        width = max(100, event.width - theme.S8)
+        if int(widget.cget("wraplength")) != width:
+            widget.configure(wraplength=width)
+
     widget = label(parent, text, size, color, bold, wraplength=320)
     widget.pack(fill="x", pady=pady)
-    widget.bind("<Configure>", lambda e: widget.configure(wraplength=max(100, e.width - theme.S8)))
+    widget.bind("<Configure>", wrap)
     return widget
 
 

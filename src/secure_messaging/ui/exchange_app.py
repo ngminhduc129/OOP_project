@@ -154,6 +154,9 @@ class DesktopApp:
             self._apply_window_mode(root)
         shell = tk.Frame(root, bg=theme.PAPER)
         shell.pack(fill="both", expand=True)
+        # The top-level window determines the available size, even before
+        # the scrollable form and its gutter have their first geometry.
+        shell.grid_propagate(False)
         shell.columnconfigure(1, weight=1)
         shell.rowconfigure(0, weight=1)
         brand = self._brand_panel(shell)
@@ -442,7 +445,7 @@ class DesktopApp:
             self._show_auth_notice("Cần khởi tạo quản trị viên trước khi đăng ký.", error=True)
         self.root.bind("<Return>", lambda _: submit())
         self.auth_area.canvas.yview_moveto(0)
-        self.root.after_idle(self.auth_area.fit)
+        self.auth_area.fit()
         user_field.entry.focus_set()
 
     def _show_auth_notice(self, message, *, error=False, loading=False):

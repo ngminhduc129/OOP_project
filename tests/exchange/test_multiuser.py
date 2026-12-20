@@ -116,18 +116,20 @@ def test_tc40_roles_account_status_and_no_escalation(portal):
         x.accounts.assign_roles(a, "alice", ["admin"])
     with pytest.raises(PermissionError):
         x.accounts.set_status(a, "bobby", False)
-    x.accounts.assign_roles(root, "alice", ["auditor", "role_manager"])
+    x.accounts.assign_roles(root, "alice", ["admin", "admin"])
     fresh = x.accounts.login("alice", LOGIN).token
-    assert x.accounts.validate_session(fresh).active
+    assert x.accounts.validate_session(fresh).roles == {"user", "admin"}
     assert {"view_audit", "assign_roles"} <= x.accounts.effective_permissions(fresh)
     with pytest.raises(PermissionError):
-        x.accounts.assign_roles(fresh, "bobby", ["admin"])
+        x.accounts.validate_session(a)
+    with pytest.raises(CryptoException, match="Vai trò không hợp lệ"):
+        x.accounts.assign_roles(fresh, "bobby", ["role_manager"])
     assert x.accounts.validate_session(b).roles == {"user"}
     x.accounts.update_profile(root, "alice", "Alice Renamed")
     x.accounts.set_status(root, "alice", False)
     listed = {u.id: u for u in x.accounts.list_accounts(root)}
     assert not listed["alice"].active and listed["alice"].name == "Alice Renamed"
-    assert listed["alice"].roles == {"user", "auditor", "role_manager"}
+    assert listed["alice"].roles == {"user", "admin"}
     with pytest.raises(PermissionError):
         x.accounts.login("alice", LOGIN)
 
@@ -343,7 +345,7 @@ def test_tc52_role_change_invalidates_existing_sessions(portal):
     x, _ = portal
     root = admin(x)
     a = signup(x, "alice")
-    x.accounts.assign_roles(root, "alice", ["auditor"])
+    x.accounts.assign_roles(root, "alice", ["admin"])
     with pytest.raises(PermissionError):
         x.audit.read_all(a)
     a = x.accounts.login("alice", LOGIN).token
@@ -385,14 +387,14 @@ def test_tc54_complete_metadata_and_reject_missing_fields(portal, monkeypatch, r
     x, _ = portal
     a, b, ak, bk = pair(x)
     first = send(x, a)
-    record = x.documents._documents.commit_outcome
+    record = x.documents._documents.stage_outcome
 
     def missing_field(conn, transfer, envelope=None):
         if transfer.status == "SENT":
             transfer = replace(transfer, **{required_field: None})
         return record(conn, transfer, envelope)
 
-    monkeypatch.setattr(x.documents._documents, "commit_outcome", missing_field)
+    monkeypatch.setattr(x.documents._documents, "stage_outcome", missing_field)
     failed = send(x, a)
     assert first.id != failed.id and first.sender == "alice" and first.recipient == "bobby"
     assert first.sent_at and first.signing_key_id == ak.id and first.recipient_key_id == bk.id
@@ -488,3 +490,36 @@ def test_signed_payload_binds_transfer_identity(portal, monkeypatch):
         )
     with pytest.raises(CryptoException, match="Gói tài liệu không đúng định dạng"):
         x.documents.receive(b, second.id, KEY)
+
+
+def test_uml03_session_keeps_creation_and_revocation_markers(tmp_path):
+    import sqlite3
+
+    from secure_messaging.services.access_service import token_hash
+
+    path = tmp_path / "old-sessions.sqlite3"
+    with sqlite3.connect(path) as conn:
+        conn.execute(
+            "CREATE TABLE session (token_hash TEXT PRIMARY KEY, account_id TEXT NOT NULL, "
+            "expires TEXT NOT NULL)"
+        )
+    x = Exchange(path)
+    x.accounts.bootstrap_admin("admin", "Admin", "session-test-password")
+    login = x.accounts.login("admin", "session-test-password")
+    assert login.created_at and login.is_valid(login.created_at)
+    assert login.user_id == "admin"
+    assert not login.revoke(login.created_at).is_valid(login.created_at)
+    x.accounts.logout(login.token)
+    with x.database.transaction() as conn:
+        row = conn.execute(
+            "SELECT created_at, revoked_at FROM session_lifecycle WHERE token_hash=?",
+            (token_hash(login.token),),
+        ).fetchone()
+        assert conn.execute("SELECT COUNT(*) FROM session").fetchone()[0] == 0
+        assert [col["name"] for col in conn.execute("PRAGMA table_info(session)")] == [
+            "token_hash", "account_id", "expires"
+        ]
+    assert row["created_at"] == login.created_at
+    assert row["revoked_at"] >= row["created_at"]
+    with pytest.raises(PermissionError):
+        x.accounts.validate_session(login.token)

@@ -6,6 +6,10 @@ from tkinter import messagebox, simpledialog
 
 from secure_messaging.entities.multiuser import Transfer
 from secure_messaging.infrastructure.exceptions import CryptoException
+from secure_messaging.services.account_service import AccountService
+from secure_messaging.services.document_service import DocumentService
+from secure_messaging.services.exchange_audit import AuditLogger
+from secure_messaging.services.versioned_key_service import KeyService
 from secure_messaging.ui import theme
 from secure_messaging.ui.components import (
     DangerButton,
@@ -27,13 +31,13 @@ from secure_messaging.ui.exchange_widgets import (
     SummaryCard,
     Table,
     combobox,
-    field,
     label,
     line,
     local_time,
     paragraph,
     surface,
 )
+from secure_messaging.ui.password_page import build_password_page
 
 PAGES = {
     "home": ("Tổng quan", None),
@@ -55,6 +59,9 @@ PAGES = {
 }
 
 
+DEMO_ONLY_PAGES = frozenset({"encrypt", "decrypt", "sign", "verify", "public"})
+
+
 def key_state(key):
     if key.revoked:
         return "Đã thu hồi"
@@ -68,6 +75,10 @@ def key_state(key):
 class ExchangeDesktop:
     def __init__(self, app, top, exchange, session):
         self.app, self.top, self.exchange = app, top, exchange
+        self.accounts: AccountService = exchange.accounts
+        self.documents: DocumentService = exchange.documents
+        self.key_service: KeyService = exchange.keys
+        self.audit: AuditLogger = exchange.audit
         self.token = session.token
         self.account = session.account
         self.sample = app.demo is not None
@@ -77,6 +88,7 @@ class ExchangeDesktop:
         self.pending_sync = False
         self.refresh = None
         self.compact = None
+        self._layout_pending = False
         self.closed = False
         self._bindings = []
         self._scheduled = set()
@@ -105,11 +117,13 @@ class ExchangeDesktop:
             "revoke": admin.revoke,
             "audit": admin.audit,
         }
-        grants = exchange.accounts.effective_permissions(self.token)
+        grants = self.accounts.effective_permissions(self.token)
         self.menu = {
             key: title
             for key, (title, permission) in PAGES.items()
-            if (not permission or permission in grants) and not (key == "password" and self.sample)
+            if (not permission or permission in grants)
+            and not (key == "password" and self.sample)
+            and (self.sample or key not in DEMO_ONLY_PAGES)
         }
         top.title(f"CryptoLab · {self.account.name}" + (" · Demo" if self.sample else ""))
         top.minsize(*(462, 475) if top is app.root else (390, 565))
@@ -171,8 +185,16 @@ class ExchangeDesktop:
         self.token = None
 
     def resize(self, event):
-        if event.widget is self.top:
-            self.layout(event.width < 800)
+        if (
+            not self.closed and event.widget is self.top
+            and not self._layout_pending and (event.width < 800) != self.compact
+        ):
+            self._layout_pending = True
+            self.defer(self._apply_layout)
+
+    def _apply_layout(self):
+        self._layout_pending = False
+        self.layout(self.top.winfo_width() < 800)
 
     def layout(self, compact):
         if compact == self.compact:
@@ -183,12 +205,12 @@ class ExchangeDesktop:
 
     def notice(self, message, color=GREEN):
         self.status.configure(text=message, fg=color)
-        self.defer(self.area.fit)
+        self.area.fit()
 
     def check_session(self):
         if not self.busy:
             try:
-                self.account = self.exchange.accounts.validate_session(self.token)
+                self.account = self.accounts.validate_session(self.token)
             except PermissionError:
                 self.expired()
                 return
@@ -208,7 +230,7 @@ class ExchangeDesktop:
     def error(self, exc):
         if isinstance(exc, PermissionError):
             try:
-                self.exchange.accounts.validate_session(self.token)
+                self.accounts.validate_session(self.token)
             except PermissionError:
                 self.expired()
                 return
@@ -226,7 +248,7 @@ class ExchangeDesktop:
         component = DangerButton if danger else PrimaryButton if primary else SubtleActionButton
         return component(parent, title, lambda: self.call(callback))
 
-    def job(self, task, done, message, *, notify=True):
+    def job(self, task, done, message, *, notify=True, on_error=None, on_finish=None):
         if self.busy:
             return
         self.busy = True
@@ -236,6 +258,8 @@ class ExchangeDesktop:
         def finish():
             self.busy = False
             self.navigation.trigger.configure(state="normal")
+            if on_finish:
+                on_finish()
             if notify:
                 self.app.changed(self)
             if self.pending_sync:
@@ -248,7 +272,7 @@ class ExchangeDesktop:
 
         def failure(exc):
             finish()
-            self.error(exc)
+            (on_error or self.error)(exc)
 
         self.app.run_job(task, success, failure)
 
@@ -292,7 +316,7 @@ class ExchangeDesktop:
             if not current():
                 return
             try:
-                account = self.exchange.accounts.validate_session(token)
+                account = self.accounts.validate_session(token)
                 if frozenset(account.roles) != self._workspace_roles:
                     self.expired()
                     return
@@ -316,10 +340,11 @@ class ExchangeDesktop:
             self.notice("Bạn không có quyền mở mục này.", RED)
             return
         if page == self.page and not rebuild:
+            self.navigation.close()
             return
 
         try:
-            account = self.exchange.accounts.validate_session(self.token)
+            account = self.accounts.validate_session(self.token)
         except (PermissionError, CryptoException) as exc:
             self.error(exc)
             return
@@ -337,7 +362,6 @@ class ExchangeDesktop:
         self.navigation.select(page)
         self.title.configure(text="Tạo chữ ký" if page == "sign" else self.menu[page])
         self.area.set_themed(page == "sign")
-        self.area.canvas.yview_moveto(0)
         self.status.configure(text="", fg=GREEN)
 
         if page in self._pages:
@@ -355,7 +379,6 @@ class ExchangeDesktop:
         if self.closed:
             return
         self.area.show_panel(self.body)
-        self.defer(self.area.fit)
         if self.refresh and not self.reload.winfo_manager():
             self.reload.pack(side="right")
         elif not self.refresh and self.reload.winfo_manager():
@@ -370,7 +393,7 @@ class ExchangeDesktop:
             self.pending_sync = True
             return
         try:
-            self.account = self.exchange.accounts.validate_session(self.token)
+            self.account = self.accounts.validate_session(self.token)
         except (PermissionError, CryptoException) as exc:
             self.error(exc)
             return
@@ -392,12 +415,24 @@ class ExchangeDesktop:
             self.top.bell()
             return
         try:
-            self.exchange.accounts.logout(self.token)
+            self.accounts.logout(self.token)
         except PermissionError:
             # The session was already invalidated by a password or role change.
             self.token = None
-        except CryptoException as exc:
-            self.error(exc)
+        except (CryptoException, OSError):
+            # UC11: a failed transaction cannot confirm server-side revocation,
+            # but the app must not retain or reuse the local session.
+            self.secret = self.token = None
+            self.app.remove(self)
+            parent = self.app.windows[0].top if self.app.windows else self.app.root
+            messagebox.showwarning(
+                "CryptoLab",
+                "Chưa xác nhận được việc hủy phiên trong cơ sở dữ liệu. "
+                "Phiên trên cửa sổ này đã được đóng.",
+                parent=parent,
+            )
+            if close_app:
+                self.app.quit()
             return
         self.secret = None
         self.app.remove(self, close_app=close_app)
@@ -476,9 +511,9 @@ class ExchangeDesktop:
             PrimaryButton(empty.body, "Gửi tài liệu", lambda: self.navigate("send")).pack(anchor="w")
 
         def read_home(token):
-            keys = self.exchange.keys.list_own(token)
-            inbox = self.exchange.documents.list_inbox(token)
-            sent = self.exchange.documents.list_sent(token)
+            keys = self.key_service.list_own(token)
+            inbox = self.documents.list_inbox(token)
+            sent = self.documents.list_sent(token)
             success = sum(tx.status == "SENT" for tx in sent)
             recent = sorted([*inbox, *sent], key=lambda tx: tx.sent_at, reverse=True)[:5]
             return keys, (len(inbox), success, len(sent) - success, len(keys)), recent
@@ -574,39 +609,7 @@ class ExchangeDesktop:
         )
 
     def password(self):
-        SummaryCard(
-            self.body, "lock", "Bảo vệ tài khoản",
-            "Đổi mật khẩu đăng nhập kết thúc các phiên của bạn; không đổi mật khẩu bảo vệ khóa riêng.",
-        )
-        panel = surface(self.body, title="Mật khẩu đăng nhập")
-        old = field(panel, "Mật khẩu hiện tại", secret=True)
-        new = field(panel, "Mật khẩu mới (8–128 ký tự)", secret=True)
-        confirm = field(panel, "Nhập lại mật khẩu mới", secret=True)
-
-        def reset():
-            for value in (old, new, confirm):
-                value.set("")
-            for widget in panel.winfo_children():
-                if hasattr(widget, "hide_password"):
-                    widget.hide_password()
-
-        self.on_hide = reset
-
-        def change():
-            inputs = old.get(), new.get(), confirm.get()
-            for value in (old, new, confirm):
-                value.set("")
-            self.job(
-                lambda: self.exchange.accounts.change_password(self.token, *inputs),
-                changed,
-                "Đang đổi mật khẩu…",
-            )
-
-        def changed(_):
-            self.app.remove(self)
-            self.app.note.configure(text="Đã đổi mật khẩu. Hãy đăng nhập lại.", fg=GREEN)
-
-        self.action(panel, "Đổi mật khẩu", change, primary=True).pack(fill="x", pady=theme.S8)
+        build_password_page(self)
 
     def keys(self):
         SummaryCard(
@@ -618,15 +621,42 @@ class ExchangeDesktop:
         algo = combobox(row, values=("RSA", "ECC"), state="readonly", width=8)
         algo.set("RSA")
         algo.pack(side="left")
+        hints = {
+            "RSA": "RSA ký bằng RSA-PSS. Khi gửi, bạn có thể chọn SHA-256, SHA-384 hoặc SHA-512.",
+            "ECC": "ECC dùng khóa P-256 nhỏ gọn và ký bằng ECDSA với SHA-256.",
+        }
+        guide = line(panel, (theme.S8, 0))
+        hint = paragraph(guide, hints["RSA"], pady=(0, theme.S4))
+        details = tk.Frame(guide, bg=guide["bg"])
+        paragraph(
+            details,
+            "Cả hai loại khóa đều dùng để ký và nhận tài liệu. Người gửi dùng khóa công khai "
+            "của bạn để mã hóa theo RSA hybrid nếu bạn chọn RSA, hoặc ECIES nếu bạn chọn ECC.",
+            pady=(theme.S4, 0),
+        )
+
+        def explain(expanded):
+            if expanded:
+                details.pack(fill="x")
+            else:
+                details.pack_forget()
+            info.configure(text="Thu gọn" if expanded else "ⓘ  So sánh RSA và ECC")
+
+        info = SubtleActionButton(
+            guide, "ⓘ  So sánh RSA và ECC", lambda: explain(not details.winfo_manager())
+        )
+        info.pack(anchor="w")
+        algo.bind("<<ComboboxSelected>>", lambda _: hint.configure(text=hints[algo.get()]))
         table = Table(
             panel,
             [("Loại", 65), ("Trạng thái", 105), ("Hết hạn", 105), ("Mã phiên bản", 255)],
             "Bạn chưa tạo khóa.",
             3,
         )
-        self.action(panel, "Tra cứu khóa công khai", lambda: self.show("public")).pack(
-            fill="x", pady=(6, 0)
-        )
+        if "public" in self.menu:
+            self.action(panel, "Tra cứu khóa công khai", lambda: self.show("public")).pack(
+                fill="x", pady=(6, 0)
+            )
 
         def create():
             replace = bool(table.items)
@@ -634,7 +664,7 @@ class ExchangeDesktop:
                 "Thay khóa", "Dùng khóa mới cho các lần gửi và nhận tiếp theo?", parent=self.top
             ):
                 return
-            op = self.exchange.keys.replace if replace else self.exchange.keys.generate
+            op = self.key_service.replace if replace else self.key_service.generate
             password = confirmation = self.secret
             if not self.sample:
                 first = simpledialog.askstring(
@@ -663,7 +693,7 @@ class ExchangeDesktop:
         generate.pack(side="left", padx=theme.S8)
 
         def refresh():
-            versions = self.exchange.keys.list_own(self.token)
+            versions = self.key_service.list_own(self.token)
             generate.configure(text="Thay cặp khóa" if versions else "Tạo cặp khóa")
             table.fill(
                 [
@@ -683,6 +713,8 @@ class ExchangeDesktop:
 
         def reset():
             algo.set("RSA")
+            hint.configure(text=hints["RSA"])
+            explain(False)
             table.fill([])
             generate.configure(text="Tạo cặp khóa")
 

@@ -57,7 +57,7 @@ class KeyService:
         return pair
 
 
-def generate_key_pair(algorithm, bits=None, days=365):
+def generate_key_pair(algorithm, bits=None, days=365, *, validate_ecc_point=None):
     """Generate compatible key material without needing a persistence adapter."""
     if type(days) is not int or not 1 <= days <= 36500:
         raise CryptoException("Invalid owner or validity period")
@@ -66,7 +66,11 @@ def generate_key_pair(algorithm, bits=None, days=365):
     elif algorithm == "ECC" and bits in (None, 256):
         key = ec.generate_private_key(ec.SECP256R1())
         numbers = key.public_key().public_numbers()
-        EllipticCurve.named("P-256").validate_public_key(ECPoint(numbers.x, numbers.y))
+        validator = (
+            EllipticCurve.named("P-256").validate_public_key
+            if validate_ecc_point is None else validate_ecc_point
+        )
+        validator(ECPoint(numbers.x, numbers.y))
     else:
         raise CryptoException("Unsupported algorithm or key size")
     now = datetime.now(UTC)

@@ -7,7 +7,7 @@ from secure_messaging.services.config import AppConfig
 from secure_messaging.services.exchange import Exchange
 from secure_messaging.services.key_service import KeyService
 from secure_messaging.services.messenger import SecureMessenger
-from secure_messaging.ui.exchange_console import ExchangeConsole
+from secure_messaging.ui.exchange_console import ConsoleMenu
 
 
 def services(config, user, password):
@@ -87,7 +87,7 @@ def main():
             configure_taskbar()
             run_desktop(tk.Tk(), AppConfig().load())
             return
-        console = ExchangeConsole(Exchange(args.db))
+        console = ConsoleMenu(Exchange(args.db))
         if args.init_admin:
             console.bootstrap_admin()
         else:

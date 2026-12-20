@@ -90,7 +90,7 @@ class DocumentPages:
             summary.set("Hàm băm khi ký", hashes.get() if sender_ready and hashes.get() else "—")
 
         def read_preview(token, owner, target):
-            keys = w.exchange.keys
+            keys = w.key_service
             try:
                 signer = keys.lookup_public(token, owner)
             except CryptoException:
@@ -222,7 +222,7 @@ class DocumentPages:
                     if source
                     else ("van-ban.txt", text.encode("utf-8"))
                 )
-                return w.exchange.documents.send(
+                return w.documents.send(
                     w.token, target, name, data, password, hash_algorithm=digest
                 )
 
@@ -270,7 +270,7 @@ class DocumentPages:
             send_button.state(("disabled",))
 
             def read(token):
-                people = w.exchange.accounts.recipient_ids(token)
+                people = w.accounts.recipient_ids(token)
                 return people, read_preview(token, owner, target)
 
             def render(data):
@@ -365,7 +365,7 @@ class DocumentPages:
             render()
 
         def refresh():
-            w.load_page_data(w.exchange.documents.list_sent, render_sent, hide)
+            w.load_page_data(w.documents.list_sent, render_sent, hide)
 
         table.view.bind("<<TreeviewSelect>>", select)
         w.refresh = refresh
@@ -400,6 +400,7 @@ class DocumentPages:
         box.configure(state="disabled")
         verified = None
         chosen = None
+        loading = True
         entries = []
         offset = 0
         page_size = 50
@@ -410,42 +411,57 @@ class DocumentPages:
             box.insert("1.0", text)
             box.configure(state="disabled")
 
+        def can_open():
+            return (
+                not w.closed and w.page == "inbox" and not loading and not w.busy
+                and chosen is not None and table.selected() == chosen
+            )
+
+        def update_actions():
+            ready = can_open()
+            open_button.configure(state="normal" if ready else "disabled")
+            save.configure(state="normal" if ready and verified is not None else "disabled")
+
         def clear():
             nonlocal verified
             verified = None
             preview("")
             save.configure(state="disabled")
             heading.configure(text="Nội dung sẽ hiện sau khi xác minh.", fg=MUTED)
+            summary.set(
+                "Tài liệu đang chọn",
+                f"{chosen.sender} · {chosen.id[:12]}…" if chosen else "Chưa chọn",
+            )
 
         def selected(_=None):
             nonlocal chosen
             if w.closed or w.page != "inbox":
                 return
             tx = table.selected()
-            current = tx.id if tx else None
-            summary.set("Tài liệu đang chọn", (
-                verified.name if tx and chosen == tx.id and verified is not None
-                else f"{tx.sender} · {tx.id[:12]}…" if tx else "Chưa chọn"
-            ))
-            if current != chosen:
-                chosen = current
+            if tx != chosen:
+                chosen = tx
                 clear()
                 w.notice("")
+            update_actions()
 
         def open_document():
-            nonlocal verified
-            tx = table.selected()
-            clear()
-            if not tx:
-                w.notice("Hãy chọn một tài liệu trong hộp thư.", AMBER)
+            if not can_open():
                 return
-            password = self._secret("Mật khẩu bảo vệ khóa nhận tại thời điểm gửi")
-            if password is None:
+            tx = chosen
+            clear()
+            w.notice("")
+            open_button.configure(state="disabled")
+            try:
+                password = self._secret("Mật khẩu bảo vệ khóa nhận tại thời điểm gửi")
+            finally:
+                if not w.closed:
+                    update_actions()
+            if password is None or not can_open() or chosen != tx:
                 return
 
             def opened(doc):
                 nonlocal verified
-                if table.selected() != tx:
+                if not can_open() or chosen != tx:
                     w.notice("Bạn đã chuyển sang tài liệu khác.", AMBER)
                     return
                 verified = doc
@@ -463,35 +479,40 @@ class DocumentPages:
                     preview(value)
                 else:
                     preview("Đã xác minh tệp. Chọn Lưu tệp để xem bằng ứng dụng phù hợp.")
-                save.configure(state="normal")
+                update_actions()
                 w.notice(f"Đã giải mã và xác minh chữ ký của {tx.sender}.")
 
             w.job(
-                lambda: w.exchange.documents.receive(w.token, tx.id, password),
+                lambda: w.documents.receive(w.token, tx.id, password),
                 opened,
                 "Đang giải mã và xác minh…",
+                on_finish=update_actions,
             )
+            update_actions()
 
         def download():
-            if verified is None:
+            if not can_open() or verified is None:
                 return
             document = verified
             target = filedialog.asksaveasfilename(
                 parent=w.top, initialfile=document.name, title="Lưu vào tệp mới"
             )
-            if target:
-                w.exchange.accounts.validate_session(w.token)
+            if target and can_open() and document is verified:
+                w.accounts.validate_session(w.token)
                 w.job(
                     lambda: save_new(Path(target), document.content),
                     lambda _: w.notice("Đã lưu tệp đã xác minh."),
                     "Đang lưu…",
                     notify=False,
+                    on_finish=update_actions,
                 )
+                update_actions()
 
-        w.action(controls, "Mở tài liệu", open_document, primary=True).pack(side="left")
+        open_button = w.action(controls, "Mở tài liệu", open_document, primary=True)
+        open_button.pack(side="left")
         save = w.action(controls, "Lưu tệp", download)
         save.pack(side="left", padx=theme.S8)
-        save.configure(state="disabled")
+        update_actions()
 
         def render_page():
             total = len(entries)
@@ -529,7 +550,7 @@ class DocumentPages:
         page_label.pack_configure(side="left")
 
         def render_inbox(rows):
-            nonlocal offset
+            nonlocal offset, loading
             active = table.selected()
             entries[:] = rows
             offset = min(offset, max(0, (len(entries) - 1) // page_size * page_size))
@@ -537,21 +558,42 @@ class DocumentPages:
                 row = next((i for i, tx in enumerate(entries) if tx.id == active.id), None)
                 if row is not None:
                     offset = row // page_size * page_size
+            loading = False
             render_page()
 
         def refresh():
-            w.load_page_data(w.exchange.documents.list_inbox, render_inbox, hide)
+            nonlocal loading
+            loading = True
+            update_actions()
+            w.load_page_data(w.documents.list_inbox, render_inbox, hide)
 
         def hide():
-            nonlocal chosen, offset
+            nonlocal chosen, offset, loading
             entries.clear()
             offset = 0
             chosen = None
+            loading = True
             clear()
+            update_actions()
             render_page()
 
+        def double_click(event):
+            if (
+                can_open()
+                and table.view.identify_region(event.x, event.y) in {"tree", "cell"}
+                and table.view.identify_row(event.y) == chosen.id
+            ):
+                open_button.invoke()
+            return "break"
+
+        def enter(_):
+            if table.view.focus_get() is table.view:
+                open_button.invoke()
+            return "break"
+
         table.view.bind("<<TreeviewSelect>>", selected)
-        table.view.bind("<Double-1>", lambda _: w.call(open_document))
+        table.view.bind("<Double-1>", double_click)
+        table.view.bind("<Return>", enter)
         w.refresh = refresh
         w.on_hide = hide
         render_page()

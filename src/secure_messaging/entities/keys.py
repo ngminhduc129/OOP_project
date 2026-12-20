@@ -2,6 +2,7 @@
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
+from cryptography.exceptions import UnsupportedAlgorithm
 from cryptography.hazmat.primitives import serialization as ser
 from cryptography.hazmat.primitives.asymmetric import ec, rsa
 
@@ -19,7 +20,6 @@ def _key_algorithm(key):
 class VerificationKey:
     """Public DER material supplied by the verifier, without repository metadata."""
     def __init__(self, der):
-        from cryptography.exceptions import UnsupportedAlgorithm
         try:
             key = ser.load_der_public_key(der)
             self._algorithm = _key_algorithm(key)
@@ -57,6 +57,15 @@ class PublicKey(AsymmetricKey):
 
     def export(self):
         return self._data
+
+    @classmethod
+    def from_der(cls, der, created_at, expires_at):
+        """Reconstruct only public material, independent of a temporary KeyPair."""
+        try:
+            key = ser.load_der_public_key(der)
+            return cls(key, created_at, expires_at)
+        except (ValueError, TypeError, UnsupportedAlgorithm, CryptoException) as exc:
+            raise CryptoException("Khóa công khai không hợp lệ. Dùng RSA hoặc ECC P-256.") from exc
 
 
 class PrivateKey(AsymmetricKey):

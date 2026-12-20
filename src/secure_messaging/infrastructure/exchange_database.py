@@ -2,6 +2,7 @@
 
 import sqlite3
 from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 
 from secure_messaging.infrastructure.exceptions import CryptoException
@@ -20,6 +21,10 @@ CREATE TABLE IF NOT EXISTS session (
  expires TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS session_account ON session(account_id);
+CREATE TABLE IF NOT EXISTS session_lifecycle (
+ token_hash TEXT PRIMARY KEY, expires TEXT NOT NULL, created_at TEXT, revoked_at TEXT
+);
+CREATE INDEX IF NOT EXISTS session_lifecycle_expires ON session_lifecycle(expires);
 CREATE TABLE IF NOT EXISTS key_version (
  id TEXT PRIMARY KEY, owner TEXT NOT NULL REFERENCES account(id), algorithm TEXT NOT NULL,
  public_der BLOB NOT NULL, encrypted_pem BLOB NOT NULL,
@@ -53,26 +58,48 @@ class SqliteUnitOfWork:
 
     def __init__(self, path):
         self.path = Path(path)
+        self._connections = ContextVar("exchange_uow_connections", default=())
+
+    def require_connection(self, conn):
+        """Repositories use the live transaction supplied by this UoW's caller."""
+        if not any(open_conn is conn for open_conn in self._connections.get()) or not conn.in_transaction:
+            raise CryptoException("Kết nối không thuộc giao dịch SQLite đang mở.")
+        return conn
+
+    @staticmethod
+    def begin(conn, *, write=False):
+        conn.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+
+    @staticmethod
+    def commit(conn):
+        conn.commit()
+
+    @staticmethod
+    def rollback(conn):
+        conn.rollback()
 
     @contextmanager
     def transaction(self, *, write=False):
-        conn = None
+        conn = scope = None
         try:
             conn = sqlite3.connect(self.path, timeout=10, isolation_level=None)
             conn.row_factory = sqlite3.Row
             conn.execute("PRAGMA foreign_keys=ON")
-            conn.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+            self.begin(conn, write=write)
+            scope = self._connections.set((*self._connections.get(), conn))
             yield conn
-            conn.commit()
+            self.commit(conn)
         except sqlite3.Error as exc:
             if conn is not None:
-                conn.rollback()
+                self.rollback(conn)
             raise CryptoException("Không thể hoàn tất giao dịch SQLite.") from exc
         except BaseException:
             if conn is not None:
-                conn.rollback()
+                self.rollback(conn)
             raise
         finally:
+            if scope is not None:
+                self._connections.reset(scope)
             if conn is not None:
                 conn.close()
 

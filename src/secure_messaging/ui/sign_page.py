@@ -74,18 +74,6 @@ def _wrap(label, *, pad=4):
     label.bind("<Configure>", width, add="+")
 
 
-def _focusable_text(box):
-    def traverse(_, reverse=False):
-        target = box.tk_focusPrev() if reverse else box.tk_focusNext()
-        if target:
-            target.focus_set()
-        return "break"
-
-    box.bind("<Tab>", traverse)
-    box.bind("<Shift-Tab>", lambda event: traverse(event, True))
-    box.bind("<ISO_Left_Tab>", lambda event: traverse(event, True))
-
-
 def _text_editor(parent, *, mono=False, lines=7):
     background = theme.CODE_BG
     frame = tk.Frame(parent, bg=background, highlightthickness=1, highlightbackground=theme.BORDER)
@@ -112,7 +100,6 @@ def _text_editor(parent, *, mono=False, lines=7):
     box.pack(fill="both", expand=True)
     bar = AutoScrollbar(gutter, box.yview)
     box.configure(yscrollcommand=bar.set)
-    _focusable_text(box)
     theme.bind_keyboard_focus(box, border=frame)
     if not mono:
         bind_composition_font(box)
@@ -458,11 +445,15 @@ class SignPage:
         self.toast.show(message, error=error)
 
     def _message(self, widget, text=""):
+        if not text and not widget.winfo_manager():
+            return
         if text:
             widget.set_message(text, error=True)
             widget.pack(fill="x", pady=(theme.S8, 0), ipady=theme.S4, ipadx=theme.S4)
         else:
             widget.pack_forget()
+        card = self.input_card if widget is self.input_error else self.result_card
+        card.request_layout()
 
     def _changed(self):
         if self.signature is not None:
@@ -482,6 +473,7 @@ class SignPage:
         self.json.delete("1.0", "end")
         self.json.configure(state="disabled")
         self.empty.pack(fill="both", expand=True)
+        self.result_card.request_layout()
 
     def _select(self, mode):
         if self.operation:
@@ -496,6 +488,7 @@ class SignPage:
             self._placeholder()
         else:
             self.file_panel.pack(fill="x")
+        self.input_card.request_layout()
         if changed:
             self._changed()
         else:
@@ -540,6 +533,7 @@ class SignPage:
             self.digest_text.configure(text=f"SHA-256\n{self.file_hash}")
             self.digest_text.pack(fill="x", after=self.file_name, pady=(theme.S4, 0))
             self._draw_drop()
+            self.input_card.request_layout()
 
         self._task("file", read, loaded, self.input_error, "Đang đọc tệp…", notify=False)
 
@@ -661,6 +655,7 @@ class SignPage:
                 tag = "mark"
             self.json.tag_add(tag, f"1.0 + {match.start()} chars", f"1.0 + {match.end()} chars")
         self.json.configure(state="disabled")
+        self.result_card.request_layout()
 
     def _copy_value(self, value):
         if value is None or self.operation:

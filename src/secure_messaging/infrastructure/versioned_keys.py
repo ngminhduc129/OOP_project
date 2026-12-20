@@ -5,6 +5,7 @@ from typing import Protocol
 
 from secure_messaging.entities.multiuser import KeyVersion, stamp, utc_now
 from secure_messaging.infrastructure.exceptions import CryptoException
+from secure_messaging.infrastructure.exchange_database import SqliteUnitOfWork
 
 _PUBLIC = "id,owner,algorithm,public_der,starts,expires,retired_at,revoked,revoked_at"
 
@@ -51,8 +52,19 @@ class IPrivateKeyReader(Protocol):
     def read_private(self, conn: Connection, owner: str, key_id: str) -> bytes: ...
 
 
-class SqliteVersionedKeyRepository:
+class FileKeyRepository(IKeyRepository, IPrivateKeyReader):
+    """Account-backed SQLite-file repository, not the legacy directory adapter."""
+
+    def __init__(self, uow: SqliteUnitOfWork | None = None):
+        self._uow = uow
+
+    def _connection(self, conn):
+        if self._uow is not None:
+            return self._uow.require_connection(conn)
+        return conn
+
     def find_latest(self, conn, owner):
+        conn = self._connection(conn)
         # Keys are append-only. Two rotations may have the same timestamp.
         return _version(
             conn.execute(
@@ -69,6 +81,7 @@ class SqliteVersionedKeyRepository:
         return self.get(conn, owner, key_id)
 
     def get(self, conn, owner, key_id):
+        conn = self._connection(conn)
         return _version(
             conn.execute(
                 f"SELECT {_PUBLIC} FROM key_version WHERE owner=? AND id=?", (owner, key_id)
@@ -79,6 +92,7 @@ class SqliteVersionedKeyRepository:
         return self.encrypted_private(conn, owner, key_id)
 
     def encrypted_private(self, conn, owner, key_id):
+        conn = self._connection(conn)
         row = conn.execute(
             "SELECT encrypted_pem FROM key_version WHERE owner=? AND id=?", (owner, key_id)
         ).fetchone()
@@ -96,6 +110,7 @@ class SqliteVersionedKeyRepository:
         )
 
     def activate(self, conn, version, pem, *, replace, expected_latest_id=None):
+        conn = self._connection(conn)
         # BEGIN IMMEDIATE covers the comparison, retirement, insert and caller's audit.
         latest = self.find_latest(conn, version.owner)
         if (latest is not None) != replace or (
@@ -126,6 +141,7 @@ class SqliteVersionedKeyRepository:
         )
 
     def revoke(self, conn, owner, key_id, *, revoked_at=None):
+        conn = self._connection(conn)
         at = revoked_at or stamp(utc_now())
         result = conn.execute(
             """UPDATE key_version SET revoked=1, revoked_at=?, retired_at=coalesce(retired_at,?)
@@ -136,7 +152,12 @@ class SqliteVersionedKeyRepository:
             raise CryptoException("Không tìm thấy khóa hoặc khóa đã bị thu hồi.")
 
     def list_versions(self, conn, owner):
+        conn = self._connection(conn)
         rows = conn.execute(
             f"SELECT {_PUBLIC} FROM key_version WHERE owner=? ORDER BY rowid DESC", (owner,)
         ).fetchall()
         return [_version(row) for row in rows]
+
+
+# Preserve the earlier name of the account-backed adapter.
+SqliteVersionedKeyRepository = FileKeyRepository

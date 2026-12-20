@@ -26,7 +26,7 @@ class CryptoContextFactory:
     def create_context(observer, owner: str, pair: KeyPair | None = None) -> SecureMessenger:
         """Bind only an authorized signing key. Verification requires no private key."""
         messenger = SecureMessenger(BoundKey(owner, pair), User(owner))
-        messenger.subscribe(getattr(observer, "on_message_processed", observer))
+        messenger.subscribe(observer)
         return messenger
 
     @staticmethod

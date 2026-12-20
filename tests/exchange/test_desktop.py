@@ -1,5 +1,6 @@
 """Desktop workflows use disposable databases and real application services."""
 
+import gc
 import time
 import tkinter as tk
 from tkinter import ttk
@@ -84,6 +85,9 @@ def tk_root():
 
 @pytest.fixture
 def desktop(tmp_path, monkeypatch, tk_root):
+    # Finalize cycles from the previous workspace on Tk's thread, before
+    # any background read in the next test can collect its images or variables.
+    gc.collect()
     root = tk_root
     app = DesktopApp(root, tmp_path / "real.sqlite3")
     errors = []
@@ -93,6 +97,9 @@ def desktop(tmp_path, monkeypatch, tk_root):
         yield app
     finally:
         app.pool.shutdown(wait=True)
+        for window in app.windows.copy():
+            if not window.closed and window.top.winfo_exists():
+                window.dispose()
         if app.demo:
             app.demo.close()
         for child in root.winfo_children():
@@ -237,7 +244,7 @@ def test_register_login_and_rotate_keys(desktop, monkeypatch):
     from secure_messaging.ui.components import QuickActionButton
 
     shortcuts = controls(window.body, QuickActionButton)
-    assert [item.cget("text").splitlines()[0] for item in shortcuts] == ["Hộp thư đến", "Ký số", "Xác minh"]
+    assert [item.cget("text").splitlines()[0] for item in shortcuts] == ["Hộp thư đến"]
     style = ttk.Style(app.root)
     kind = shortcuts[0].cget("style")
     idle = style.lookup(kind, "background")
@@ -782,6 +789,9 @@ def test_navigation_reuses_pages_without_retaining_input(desktop, monkeypatch):
     monkeypatch.setattr(x.audit, "read_all", count(x.audit.read_all, "audit"))
     app.open_workspace(x, session)
     w = app.windows[0]
+    assert (w.accounts, w.documents, w.key_service, w.audit) == (
+        x.accounts, x.documents, x.keys, x.audit
+    )
     home = w.body
     assert counts == {"inbox": 1, "sent": 1, "audit": 0}
     w.show("home")
@@ -808,14 +818,9 @@ def test_navigation_reuses_pages_without_retaining_input(desktop, monkeypatch):
     w.show("inbox")
     assert w.body is inbox and counts["inbox"] == 5
 
+    assert not {"encrypt", "decrypt", "sign", "verify", "public"} & w.menu.keys()
     w.tools.open("verify", value="temporary plaintext", signature="temporary signature")
-    verify = w.body
-    fields = controls(verify, tk.Text)
-    assert fields[0].get("1.0", "end-1c") == "temporary plaintext"
-    w.show("home")
-    assert all(field.get("1.0", "end-1c") == "" for field in fields)
-    w.tools.open("verify", value="different plaintext", signature="different signature")
-    assert w.body is verify and fields[0].get("1.0", "end-1c") == "different plaintext"
+    assert w.page == "inbox" and w.body is inbox and not w.tools.prefill
 
     w.show("password")
     password = w.body
@@ -826,7 +831,7 @@ def test_navigation_reuses_pages_without_retaining_input(desktop, monkeypatch):
     w.show("home")
     assert secret.get() == "" and secret.cget("show") == "•"
 
-    assert len(w.menu) == 16
+    assert len(w.menu) == 11
     for page in w.menu:
         w.show(page)
     frames = {page: entry[0] for page, entry in w._pages.items()}
@@ -881,14 +886,57 @@ def test_navigation_drops_background_result_after_leaving(desktop, monkeypatch):
         assert w.area.panel is w.body
         assert w.status.cget("text") == "Đang tải…"
         wait_for(app, started.is_set)
-        w.navigate("sign")
+        w.navigate("account")
         w.notice("Giữ trạng thái trang mới")
         release.set()
         wait_for(app, returned.is_set)
         app.root.after(160, settled.set)
         wait_for(app, settled.is_set)
-        assert w.page == "sign"
+        assert w.page == "account"
         assert w.status.cget("text") == "Giữ trạng thái trang mới"
         assert failures == []
     finally:
         release.set()
+
+
+def test_logout_storage_failure_clears_local_session(desktop, monkeypatch):
+    from secure_messaging.infrastructure.exceptions import CryptoException
+
+    app = desktop
+    x = Exchange(app.path)
+    x.accounts.bootstrap_admin("admin", "Admin", "test-sign-in")
+    session = x.accounts.login("admin", "test-sign-in")
+    app.open_workspace(x, session)
+    window = app.windows[0]
+    window.show("send")
+    warnings = []
+
+    def unavailable(token):
+        assert token == session.token
+        raise CryptoException("storage unavailable")
+
+    monkeypatch.setattr(x.accounts, "logout", unavailable)
+    monkeypatch.setattr("tkinter.messagebox.showwarning", lambda *args, **kw: warnings.append(args))
+    window.logout()
+    assert window.closed and window.token is None and window.secret is None
+    assert not window._pages and not app.windows
+    assert warnings and "Chưa xác nhận" in warnings[0][1]
+    assert x.accounts.validate_session(session.token).id == "admin"
+
+
+def test_demo_verification_reuses_page_and_clears_input(desktop):
+    app = desktop
+    app.quick.invoke()
+    wait_for(app, lambda: not app.waiting)
+    w = app.windows[0]
+    w.tools.open("verify", value="temporary plaintext", signature="temporary signature")
+    verify = w.body
+    fields = controls(verify, tk.Text)
+    assert fields[0].get("1.0", "end-1c") == "temporary plaintext"
+    w.show("home")
+    assert all(field.get("1.0", "end-1c") == "" for field in fields)
+    w.tools.open("verify", value="different plaintext", signature="different signature")
+    assert w.body is verify and fields[0].get("1.0", "end-1c") == "different plaintext"
+
+    for window in app.windows.copy():
+        window.logout()

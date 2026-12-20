@@ -29,8 +29,33 @@ class _Operation:
         self._audit, self.action, self.subject = audit, action, subject
         self.actor = None
         self._events = []
+        self.observer = audit._for_operation(self._events)
 
     def on_message_processed(self, event):
+        self.observer.on_message_processed(event)
+
+    __call__ = on_message_processed
+
+    def complete(self, conn, result="ok"):
+        # Keep the buffer until the caller's COMMIT has actually succeeded.
+        for action, algorithm, outcome in self._events:
+            self._audit.append(conn, self.actor, action, algorithm, outcome)
+        self._audit.append(conn, self.actor, self.action, self.subject, result)
+
+
+class AuditLogger(IMessageObserver):
+    """SQLite logger. A subscribed instance is scoped to exactly one operation."""
+
+    def __init__(self, database, access, clock=utc_now, *, _events=None):
+        self._db, self._access, self._clock = database, access, clock
+        self._events = _events
+
+    def _for_operation(self, events):
+        return AuditLogger(self._db, self._access, self._clock, _events=events)
+
+    def on_message_processed(self, event):
+        if self._events is None:
+            raise CryptoException("Observer phải thuộc một lượt xử lý.")
         # The sender's identity comes from the session, never the callback.
         action = event.get("action")
         if action not in ("encrypt", "decrypt", "sign", "verify"):
@@ -58,19 +83,6 @@ class _Operation:
 
     __call__ = on_message_processed
 
-    def complete(self, conn, result="ok"):
-        # Keep the buffer until the caller's COMMIT has actually succeeded.
-        for action, algorithm, outcome in self._events:
-            self._audit.append(conn, self.actor, action, algorithm, outcome)
-        self._audit.append(conn, self.actor, self.action, self.subject, result)
-
-
-class ExchangeAudit:
-    """SQLite AuditLogger for the authenticated exchange, separate from legacy files."""
-
-    def __init__(self, database, access, clock=utc_now):
-        self._db, self._access, self._clock = database, access, clock
-
     def append(self, conn, actor, action, subject, result="ok"):
         record_audit(
             conn, stamp(self._clock()), actor or "anonymous", action, subject or "-", result
@@ -92,10 +104,13 @@ class ExchangeAudit:
                 op.complete(conn, _failure(exc))
             raise
         finally:
+            op.observer._events = None
             op._events.clear()
 
     def read_all(self, token):
         with self.operation(token, "view_audit", "exchange_audit") as op:
+            with self._db.transaction() as conn:
+                op.actor = self._access.require_permission(conn, token, Permission.AUDIT_READ).id
             with self._db.transaction(write=True) as conn:
                 op.actor = self._access.require_permission(conn, token, Permission.AUDIT_READ).id
                 rows = conn.execute(
@@ -104,3 +119,7 @@ class ExchangeAudit:
                 entries = [AuditEntry(*row) for row in rows]
                 op.complete(conn)
             return entries
+
+
+# Preserve imports used by earlier versions of the account-backed application.
+ExchangeAudit = AuditLogger

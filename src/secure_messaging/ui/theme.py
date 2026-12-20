@@ -523,7 +523,18 @@ def _install_keyboard_focus(root, style):
 
 
 def bind_keyboard_focus(widget, *, border=None):
-    """Optionally record the normal outline of a classic entry or text editor."""
+    """Keep multiline editors in the form's tab order and record the idle outline."""
+    if isinstance(widget, tk.Text):
+        def traverse(_, reverse=False):
+            target = widget.tk_focusPrev() if reverse else widget.tk_focusNext()
+            if target:
+                target.focus_set()
+            return "break"
+
+        widget.bind("<Tab>", traverse)
+        widget.bind("<Shift-Tab>", lambda event: traverse(event, True))
+        widget.bind("<ISO_Left_Tab>", lambda event: traverse(event, True))
+
     if border is not None:
         target = border if isinstance(border, tk.Misc) else widget
         widget._crypto_focus_border = target
@@ -620,17 +631,18 @@ class Card(tk.Canvas):
         self.body = tk.Frame(self, bg=color)
         self._item = self.create_window(self.padding, self.padding, anchor="nw", window=self.body)
         self._pending = None
-        self.bind("<Configure>", self._queue, add="+")
-        self.body.bind("<Configure>", self._queue, add="+")
+        self.bind("<Configure>", self.request_layout, add="+")
+        self.body.bind("<Configure>", self.request_layout, add="+")
         self.bind("<Destroy>", self._cancel, add="+")
-        self._queue()
+        self.request_layout()
 
     def _cancel(self, _event):
         if self._pending is not None:
             self.after_cancel(self._pending)
             self._pending = None
 
-    def _queue(self, _event=None):
+    def request_layout(self, _event=None):
+        """Remeasure after content changes even if the stretched body hasn't resized."""
         if self._pending is None:
             self._pending = self.after_idle(self._fit)
 

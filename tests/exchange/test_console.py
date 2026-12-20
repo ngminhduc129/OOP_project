@@ -2,8 +2,12 @@
 
 from collections import deque
 
+import pytest
+
 from secure_messaging.__main__ import main
+from secure_messaging.infrastructure.exceptions import CryptoException
 from secure_messaging.services.exchange import Exchange
+from secure_messaging.ui.exchange_console import ExchangeConsole
 
 
 def test_console_two_accounts_send_and_receive(monkeypatch, tmp_path, capsys):
@@ -55,3 +59,25 @@ def test_console_two_accounts_send_and_receive(monkeypatch, tmp_path, capsys):
     assert "Đã gửi" in output and "Đã xác minh chữ ký" in output
     assert output.count("hello from the console") == 1
     assert not inputs and not secrets
+
+
+def test_uc11_console_discards_local_session_when_revocation_is_not_confirmed(tmp_path):
+    exchange = Exchange(tmp_path / "session.sqlite3")
+    password = "test-signin-secret"
+    exchange.accounts.bootstrap_admin("admin", "Admin", password)
+    console = ExchangeConsole(exchange)
+    session = exchange.accounts.login("admin", password)
+    console._session = session
+    with exchange.database.transaction(write=True) as conn:
+        conn.execute(
+            """CREATE TRIGGER reject_logout_audit BEFORE INSERT ON exchange_audit
+               WHEN NEW.action = 'logout' AND NEW.result = 'ok'
+               BEGIN SELECT RAISE(ABORT, 'test logout audit failure'); END"""
+        )
+
+    with pytest.raises(CryptoException):
+        console._logout()
+
+    assert console._session is None
+    # Server revocation rolled back. The console must not reuse that token.
+    assert exchange.accounts.validate_session(session.token).id == "admin"

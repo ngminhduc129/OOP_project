@@ -6,7 +6,7 @@ from tkinter import ttk
 
 from secure_messaging.ui import theme
 from secure_messaging.ui.branding import brand_label
-from secure_messaging.ui.components import NavigationButton
+from secure_messaging.ui.components import AutoScrollbar, NavigationButton
 
 USES_MDL = sys.platform == "win32"
 GROUPS = {
@@ -39,15 +39,16 @@ class ScrollArea:
     def __init__(self, parent, *, bg=theme.WHITE, width=1, padx=0, pady=0, themed=False):
         self.frame = tk.Frame(parent, bg=bg)
         self.frame.pack(fill="both", expand=True)
+        gutter = tk.Frame(self.frame, bg=bg, width=theme.S8)
+        gutter.pack(side="right", fill="y")
         self.canvas = tk.Canvas(self.frame, bg=bg, width=width, height=1, highlightthickness=0)
         self.canvas.pack(side="left", fill="both", expand=True)
         self._panel_options = {"bg": bg, "padx": padx, "pady": pady}
         self.panel = self.new_panel()
-        self.item = self.canvas.create_window(0, 0, anchor="nw", window=self.panel)
-        self._panel_items = {self.panel: self.item}
-        self._retiring_items = set()
-        self._retire_job = None
-        self.bar = None
+        self.item = self.canvas.create_window(0, 0, anchor="nw", window=self.panel.master)
+        self._fit_job = None
+        self.bar = AutoScrollbar(gutter, self.canvas.yview)
+        self.canvas.configure(yscrollcommand=self.bar.set)
         self._canvas_size = None
         self.themed = None
         self.set_themed(themed)
@@ -57,44 +58,30 @@ class ScrollArea:
         self.frame.bind("<Destroy>", self._dispose, add="+")
 
     def new_panel(self):
-        panel = tk.Frame(self.canvas, **self._panel_options)
+        # Keep a minimum viewport height without pinning the content height.
+        # Wrapping text, validation messages and asynchronous reads can all
+        # change a page's natural size after its first draw.
+        holder = tk.Frame(self.canvas, bg=self._panel_options["bg"])
+        holder.columnconfigure(0, weight=1)
+        panel = tk.Frame(holder, **self._panel_options)
+        panel.grid(row=0, column=0, sticky="nsew")
         panel.bind("<Configure>", lambda event: self.fit() if event.widget is self.panel else None)
         return panel
 
     def show_panel(self, panel):
-        if panel is self.panel:
-            return
-
-        # Swapping the window on a single canvas item unmaps the old page first.
-        # Display the incoming window above it, then retire outgoing items at idle.
-        c = self.canvas
-        width, height = self._canvas_size or (c.winfo_width(), c.winfo_height())
-        item = self._panel_items.get(panel)
-        if item is None:
-            item = c.create_window(0, 0, anchor="nw", window=panel, width=width, height=height)
-            self._panel_items[panel] = item
-        else:
-            c.itemconfigure(item, state="normal", width=width, height=height)
-        panel.lift()
-        self._retiring_items.add(self.item)
-        self._retiring_items.discard(item)
-        self.panel, self.item = panel, item
-        if self._retire_job is None:
-            self._retire_job = self._top.after_idle(self._retire_panels)
-
-    def _retire_panels(self):
-        self._retire_job = None
-        for item in self._retiring_items:
-            self.canvas.itemconfigure(item, state="hidden")
-        self._retiring_items.clear()
+        # Pages are built off-screen. Replace the only window and its geometry
+        # together, so a second page can never be drawn over the first one.
+        if panel is not self.panel:
+            self.panel = panel
+            self._size_panel(switch=True)
+        self.canvas.yview_moveto(0)
+        self.fit()
 
     def _dispose(self, event):
         if event.widget == self.frame:
-            if self._retire_job is not None:
-                self._top.after_cancel(self._retire_job)
-                self._retire_job = None
-            self._retiring_items.clear()
-            self._panel_items.clear()
+            if self._fit_job is not None:
+                self.frame.after_cancel(self._fit_job)
+                self._fit_job = None
             self._top.unbind("<FocusIn>", self._focus_binding)
 
     def set_themed(self, enabled):
@@ -103,31 +90,27 @@ class ScrollArea:
         self.themed = enabled
         nav = enabled and self.frame.cget("bg") == theme.SIDEBAR
         style = "Nav.Vertical.TScrollbar" if nav else "Thin.Vertical.TScrollbar"
-        if self.bar is None:
-            self.bar = ttk.Scrollbar(self.frame, command=self.canvas.yview, style=style)
-            self.canvas.configure(yscrollcommand=self.bar.set)
-            self.fit()
-        elif self.bar.cget("style") != style:
+        if self.bar.cget("style") != style:
             self.bar.configure(style=style)
-            self.fit()
 
     def fit(self, _=None):
-        if not self.frame.winfo_exists():
-            return
-        width, height = self.canvas.winfo_width(), self.canvas.winfo_height()
-        needed = self.panel.winfo_reqheight()
-        size = max(height, needed)
-        if (width, size) != self._canvas_size:
-            self.canvas.itemconfigure(self.item, width=width, height=size)
-            self.canvas.configure(scrollregion=(0, 0, width, size))
-            self._canvas_size = width, size
+        if self._fit_job is None and self.frame.winfo_exists():
+            self._fit_job = self.frame.after_idle(self._fit_now)
 
-        # Repacking an already visible scrollbar forces another geometry pass.
-        visible = self.bar.winfo_manager() == "pack"
-        if needed > height and not visible:
-            self.bar.pack(side="right", fill="y")
-        elif needed <= height and visible:
-            self.bar.pack_forget()
+    def _fit_now(self):
+        self._fit_job = None
+        self._size_panel()
+
+    def _size_panel(self, *, switch=False):
+        width, height = self.canvas.winfo_width(), self.canvas.winfo_height()
+        size = max(height, self.panel.winfo_reqheight())
+        if switch or (width, height, size) != self._canvas_size:
+            holder = self.panel.master
+            holder.rowconfigure(0, minsize=height, weight=1)
+            options = {"window": holder} if switch else {}
+            self.canvas.itemconfigure(self.item, width=width, **options)
+            self.canvas.configure(scrollregion=(0, 0, width, size))
+            self._canvas_size = width, height, size
 
     def reveal(self, event):
         widget = event.widget
@@ -236,7 +219,27 @@ class Navigation:
         w.bind_window("<Escape>", lambda _: self.close())
         w.bind_window("<Button-1>", self.outside)
         w.bind_window("<MouseWheel>", self.area.wheel)
+        self._drawer_buttons = [self.collapse, *(b for _, b in self.items.values()), self.logout]
+        for button in self._drawer_buttons:
+            button.bind("<Tab>", self._traverse)
+            button.bind("<Shift-Tab>", lambda e: self._traverse(e, -1))
+            button.bind("<ISO_Left_Tab>", lambda e: self._traverse(e, -1))
+            button.bind("<Escape>", self._escape)
         self.side.lift()
+
+    def _traverse(self, event, step=1):
+        if self.drawer:
+            buttons = self._drawer_buttons
+            index = (buttons.index(event.widget) + step) % len(buttons)
+            buttons[index].focus_set()
+            return "break"
+        return None
+
+    def _escape(self, _event):
+        if self.drawer:
+            self.close()
+            return "break"
+        return None
 
     def _nav_button(self, parent, text, command):
         return NavigationButton(parent, text, command)
@@ -378,17 +381,26 @@ class Navigation:
 
     def layout(self, compact):
         self.close()
+        focus = str(self.w.top.tk.call("focus", "-displayof", self.w.top))
         self.compact = compact
         if compact:
             self.side.grid_remove()
             self.header.grid(row=0, column=0, columnspan=2, sticky="ew")
+            if focus.startswith(f"{self.side}."):
+                self.trigger.focus_set()
         else:
             self.header.grid_remove()
             self.side.grid(row=0, column=0, rowspan=2, sticky="ns")
+            if focus.startswith(f"{self.header}."):
+                self.collapse.focus_set()
         self._apply_rail()
 
     def select(self, page):
         self.close()
+        focus = str(self.w.top.tk.call("focus", "-displayof", self.w.top))
+        if focus.startswith(f"{self.w.body}."):
+            target = self.trigger if self.compact else self.items[page][1]
+            target.focus_set()
         previous = self.selected
         self.selected = page
         if previous is not None and previous != page:

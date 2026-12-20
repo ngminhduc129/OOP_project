@@ -12,11 +12,12 @@ class ActionButton(ttk.Button):
     style_name = "Ghost.TButton"
 
     def __init__(self, parent, text, command, **kwargs):
-        kwargs.setdefault("takefocus", True)
+        kwargs.setdefault("takefocus", "ttk::takefocus")
         kwargs.setdefault("cursor", "hand2")
         kwargs.setdefault("style", self.style_name)
         super().__init__(parent, text=text, command=command, **kwargs)
         self.bind("<Return>", self._invoke, add="+")
+        self.bind("<KP_Enter>", self._invoke, add="+")
 
     def _invoke(self, _event):
         self.invoke()

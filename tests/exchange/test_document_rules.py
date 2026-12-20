@@ -2,8 +2,8 @@
 
 import json
 from base64 import b64encode
-from dataclasses import asdict
-from datetime import UTC, datetime
+from dataclasses import asdict, replace
+from datetime import UTC, datetime, timedelta
 from shutil import copyfile
 from uuid import uuid4
 
@@ -13,8 +13,9 @@ from cryptography.hazmat.primitives.asymmetric import ec, padding
 
 from secure_messaging.entities.cipher_type import CipherType
 from secure_messaging.entities.keys import VerificationKey
-from secure_messaging.entities.multiuser import InboxEntry
+from secure_messaging.entities.multiuser import InboxEntry, sent_stamp
 from secure_messaging.infrastructure.exceptions import CryptoException
+from secure_messaging.infrastructure.exchange_database import SqliteUnitOfWork
 from secure_messaging.services.access_service import ROLES, Permission
 from secure_messaging.services.cipher_factory import CipherFactory
 from secure_messaging.services.crypto_context_factory import CryptoContextFactory
@@ -288,6 +289,166 @@ def test_tc67_sender_alone_sees_reason_when_recipient_has_no_key(portal):
     assert x.documents.list_inbox(sessions["carol"]) == []
     assert not events(x, "sign") and not events(x, "encrypt")
     assert events(x, "send_document") == [("alice", tx.id, tx.reason)]
+
+
+def test_uml04_document_repository_rejects_connections_outside_its_uow(portal):
+    x, _ = portal
+    repo = x.documents._documents
+    with x.database.transaction() as conn:
+        assert repo.list_sent(conn, "alice") == []
+    foreign = SqliteUnitOfWork(x.database.path)
+    with foreign.transaction() as conn, pytest.raises(CryptoException, match="không thuộc"):
+        repo.list_sent(conn, "alice")
+
+
+def test_uml04_failed_send_associates_only_a_real_recipient(portal):
+    x, sessions = portal
+    unknown = send(x, sessions, recipient="ghost")
+    assert unknown.status == "FAILED" and unknown.recipient_id is None
+    x.accounts.set_status(sessions["admin"], "carol", False)
+    disabled = send(x, sessions, recipient="carol")
+    assert disabled.status == "FAILED" and disabled.recipient_id == "carol"
+    assert unknown.reason == disabled.reason == "invalid_recipient"
+    assert set(x.documents.list_sent(sessions["alice"])) == {unknown, disabled}
+    assert not events(x, "sign") and not events(x, "encrypt")
+
+
+def test_uml04_delivery_composes_one_envelope_and_history_is_metadata_only(portal):
+    x, sessions = portal
+    ack = send(x, sessions)
+    assert ack.status == "SENT" and ack.envelope is None
+    with x.database.transaction() as conn:
+        delivery, envelope = x.documents._documents.get_for_recipient(conn, ack.id, "bob")
+    assert delivery.envelope is envelope
+    assert envelope.matches(delivery)
+    assert envelope.ciphertext and CONTENT not in envelope.ciphertext
+    assert x.documents.list_sent(sessions["alice"]) == [ack]
+    assert all(item.envelope is None for item in x.documents.list_sent(sessions["alice"]))
+    assert x.documents.receive(sessions["bob"], ack.id, PASSWORD).content == CONTENT
+
+
+def test_qt22_envelope_routing_matches_its_send_transaction(portal, monkeypatch):
+    x, sessions = portal
+    repo = x.documents._documents
+    stage = repo.stage_outcome
+
+    def inconsistent_route(conn, transfer, envelope=None):
+        if transfer.status == "SENT":
+            assert envelope is not None
+            assert envelope.transaction_id == transfer.transaction_id
+            assert envelope.recipient_key_id == transfer.recipient_key_id
+            envelope = replace(envelope, recipient_id="carol")
+        return stage(conn, transfer, envelope)
+
+    monkeypatch.setattr(repo, "stage_outcome", inconsistent_route)
+    tx = send(x, sessions)
+    assert tx.status == "FAILED" and tx.reason == "delivery_recheck_or_write_failed"
+    assert x.documents.list_sent(sessions["alice"]) == [tx]
+    assert x.documents.list_inbox(sessions["bob"]) == []
+    assert x.documents.list_inbox(sessions["carol"]) == []
+
+
+def test_sd04_decrypts_before_resolving_historical_signer(portal, monkeypatch):
+    x, sessions = portal
+    transfer = send(x, sessions)
+    order = []
+    original_receive = SecureMessenger.receive
+    original_lookup = x.keys.get_public_key
+
+    def observe_decryption(*args, **kwargs):
+        order.append("decrypt")
+        return original_receive(*args, **kwargs)
+
+    def observe_signer_lookup(conn, owner, key_id, *, purpose, sent_at):
+        assert (owner, key_id, purpose, sent_at) == (
+            transfer.sender, transfer.signing_key_id, "verify", transfer.sent_at
+        )
+        order.append("verify-key")
+        return original_lookup(conn, owner, key_id, purpose=purpose, sent_at=sent_at)
+
+    monkeypatch.setattr(SecureMessenger, "receive", observe_decryption)
+    monkeypatch.setattr(x.keys, "get_public_key", observe_signer_lookup)
+    assert x.documents.receive(sessions["bob"], transfer.id, PASSWORD).content == CONTENT
+    assert order == ["decrypt", "verify-key", "verify-key"]
+
+
+def test_uc13_keeps_timestamp_captured_at_id_allocation(portal, monkeypatch):
+    x, sessions = portal
+    assigned = datetime.now(UTC) + timedelta(seconds=1)
+    later = assigned + timedelta(seconds=30)
+    reads = []
+    current = [assigned]
+    resolve = x.accounts.get_status
+
+    def clock():
+        reads.append(current[0])
+        return current[0]
+
+    def resolve_after_allocation(*args):
+        current[0] = later
+        return resolve(*args)
+
+    monkeypatch.setattr(x.documents, "_clock", clock)
+    monkeypatch.setattr(x.accounts, "get_status", resolve_after_allocation)
+    tx = send(x, sessions)
+    assert tx.status == "SENT"
+    assert reads == [assigned]
+    assert tx.sent_at == sent_stamp(assigned)
+    assert x.documents.list_sent(sessions["alice"]) == [tx]
+    assert x.documents.receive(sessions["bob"], tx.id, PASSWORD).content == CONTENT
+
+
+def test_uc1_rejects_pinned_recipient_key_replaced_after_signing(portal, monkeypatch):
+    x, sessions = portal
+    sign = SecureMessenger.sign
+
+    def sign_then_replace(*args, **kwargs):
+        signature = sign(*args, **kwargs)
+        x.keys.replace(sessions["bob"], "ECC", PASSWORD, PASSWORD)
+        return signature
+
+    def unexpected_encryption(*args, **kwargs):
+        pytest.fail("Encryption used a recipient key already replaced after signing")
+
+    monkeypatch.setattr(SecureMessenger, "sign", sign_then_replace)
+    monkeypatch.setattr(SecureMessenger, "send", unexpected_encryption)
+    tx = send(x, sessions)
+    assert tx.status == "FAILED" and tx.reason == "delivery_recheck_or_write_failed"
+    assert x.documents.list_inbox(sessions["bob"]) == []
+    assert x.documents.list_sent(sessions["alice"]) == [tx]
+    assert len(events(x, "sign")) == 1 and not events(x, "encrypt")
+    assert events(x, "send_document") == [("alice", tx.id, tx.reason)]
+
+
+@pytest.mark.parametrize(
+    "action,owner,permission",
+    [
+        ("list_sent", "alice", Permission.DOCUMENT_SEND),
+        ("list_inbox", "bob", Permission.DOCUMENT_RECEIVE),
+    ],
+)
+def test_uc17_uc20_recheck_grant_after_preliminary_check(
+    portal, monkeypatch, action, owner, permission
+):
+    x, sessions = portal
+    require = x.access.require_permission
+    attempts = []
+
+    def changed_grant(conn, token, grant):
+        attempts.append(grant)
+        if len(attempts) == 2:
+            monkeypatch.setitem(ROLES, "user", ROLES["user"] - {permission})
+        return require(conn, token, grant)
+
+    def forbidden(*args):
+        pytest.fail("Read the list after the grant was withdrawn")
+
+    monkeypatch.setattr(x.access, "require_permission", changed_grant)
+    monkeypatch.setattr(x.documents._documents, action, forbidden)
+    with pytest.raises(PermissionError):
+        getattr(x.documents, action)(sessions[owner])
+    assert attempts == [permission, permission]
+    assert events(x, action) == [(owner, "-", "denied")]
 
 
 def test_tc75_session_loss_before_and_after_id_allocation(portal, monkeypatch):

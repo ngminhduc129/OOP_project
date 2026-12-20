@@ -1,11 +1,21 @@
 import json
 from pathlib import Path
+from types import MappingProxyType
 from typing import ClassVar
 
 from secure_messaging.infrastructure.exceptions import CryptoException
 
 
 class AppConfig:
+    # QT14 is fixed, not a setting a local JSON file can use to grant rights.
+    # Each entry is (parent role, grants declared directly by this role).
+    _role_catalog = MappingProxyType({
+        "user": (None, frozenset({"document_send", "document_receive", "own_keys"})),
+        "admin": (
+            "user",
+            frozenset({"account_manage", "assign_roles", "revoke_key", "view_audit"}),
+        ),
+    })
     _defaults: ClassVar[dict[str, object]] = {"key_size": 2048, "key_dir": "data/keys", "audit_path": "data/audit.jsonl", "admins": []}
 
     def __init__(self, path="config.json"):
@@ -34,4 +44,6 @@ class AppConfig:
         return self
 
     def get(self, key):
+        if key == "role_catalog":
+            return self._role_catalog
         return self._settings[key]

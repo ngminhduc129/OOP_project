@@ -94,15 +94,14 @@ def test_tc76_snapshot_excludes_current_view_even_when_empty(portal):
 @pytest.mark.parametrize("failure", ["read", "append", "commit"])
 def test_tc76_never_return_snapshot_on_failure(portal, monkeypatch, failure):
     app, root, _ = portal
-    calls = 0
+    calls = []
     transaction = app.database.transaction
 
     @contextmanager
     def fail_once(*, write=False):
-        nonlocal calls
-        calls += 1
+        calls.append(write)
         with transaction(write=write) as conn:
-            if calls == 1:
+            if write and calls.count(True) == 1:
                 if failure == "read":
                     conn.execute("ALTER TABLE exchange_audit RENAME TO hidden")
                 elif failure == "append":
@@ -117,6 +116,7 @@ def test_tc76_never_return_snapshot_on_failure(portal, monkeypatch, failure):
         patch.setattr(app.database, "transaction", fail_once)
         with pytest.raises(CryptoException):
             app.audit.read_all(root)
-    assert calls == 2
+    # A preliminary read, the failed write, then one independent failure audit.
+    assert calls == [False, True, True]
     views = [e for e in app.audit.read_all(root) if e.action == "view_audit"]
     assert [e.result for e in views] == ["error"]

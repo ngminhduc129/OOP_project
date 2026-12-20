@@ -7,7 +7,7 @@ from threading import Barrier
 import pytest
 
 from secure_messaging.infrastructure.exceptions import CryptoException
-from secure_messaging.services.access_service import ROLES, Permission
+from secure_messaging.services.access_service import ROLE_CATALOG, ROLES, Permission
 from secure_messaging.services.exchange import Exchange
 
 PASSWORD = "test-only-sign-in"
@@ -25,7 +25,7 @@ def portal(tmp_path):
 def test_tc57_last_assigner_cannot_be_locked_even_with_an_inactive_backup(portal):
     exchange, root = portal
     accounts = exchange.accounts
-    accounts.assign_roles(root, "alice", ["role_manager"])
+    accounts.assign_roles(root, "alice", ["admin"])
     accounts.set_status(root, "alice", False)
     with pytest.raises(CryptoException, match="ROLE_ASSIGN"):
         accounts.set_status(root, "root", False)
@@ -42,15 +42,15 @@ def test_tc58_last_assigner_is_identified_by_effective_grants(portal):
     exchange, root = portal
     accounts = exchange.accounts
     with pytest.raises(CryptoException, match="ROLE_ASSIGN"):
-        accounts.assign_roles(root, "root", ["account_manager"])
+        accounts.assign_roles(root, "root", ["user"])
     assert Permission.ROLE_ASSIGN in accounts.effective_permissions(root)
-    accounts.assign_roles(root, "alice", ["role_manager", "account_manager"])
+    accounts.assign_roles(root, "alice", ["admin"])
     accounts.assign_roles(root, "root", [])
     with pytest.raises(PermissionError):
         accounts.validate_session(root)
     alice = accounts.login("alice", PASSWORD).token
     with pytest.raises(CryptoException, match="ROLE_ASSIGN"):
-        accounts.assign_roles(alice, "alice", ["account_manager"])
+        accounts.assign_roles(alice, "alice", [])
     with pytest.raises(CryptoException, match="ROLE_ASSIGN"):
         accounts.set_status(alice, "alice", False)
     assert Permission.ROLE_ASSIGN in accounts.effective_permissions(alice)
@@ -156,26 +156,111 @@ def test_tc72_concurrent_demotions_leave_one_active_assigner(portal, self_demote
     assert len(holders) == 1
 
 
-def test_role_management_and_account_management_have_distinct_scope(portal):
+def test_tc40_role_management_and_account_management_have_distinct_scope(portal, monkeypatch):
     exchange, root = portal
     accounts = exchange.accounts
-    accounts.register("bobby", "Bob", PASSWORD)
-    accounts.assign_roles(root, "alice", ["account_manager"])
-    manager = accounts.login("alice", PASSWORD).token
-    accounts.update_profile(manager, "bobby", "Robert")
+    accounts.assign_roles(root, "alice", ["admin"])
+    alice = accounts.login("alice", PASSWORD).token
+    admin_grants = ROLES["admin"]
+
+    # Exercise the operations' distinct guards without adding roles to QT14.
+    monkeypatch.setitem(ROLES, "admin", admin_grants - {Permission.ROLE_ASSIGN})
+    accounts.update_profile(alice, "alice", "Alice Renamed")
     with pytest.raises(PermissionError):
-        accounts.update_profile(manager, "root", "Replaced")
+        accounts.assign_roles(alice, "alice", [])
+    monkeypatch.setitem(ROLES, "admin", admin_grants - {Permission.ACCOUNT_MANAGE})
+    assert accounts.roles_for_assignment(root, "alice") == {"user", "admin"}
     with pytest.raises(PermissionError):
-        accounts.assign_roles(manager, "bobby", ["account_manager"])
-    accounts.assign_roles(root, "alice", ["role_manager"])
-    assigner = accounts.login("alice", PASSWORD).token
+        accounts.set_status(alice, "alice", False)
+    assert accounts.validate_session(alice).name == "Alice Renamed"
+
+
+def test_qt14_admin_inherits_user_permissions_through_the_role_catalog(portal):
+    exchange, root = portal
+    admin = ROLE_CATALOG["admin"]
+    assert admin.parent_role_id == "user"
+    assert not admin.permissions & ROLE_CATALOG["user"].permissions
+    assert ROLES["admin"] == admin.effective_permissions(ROLE_CATALOG)
+    assert exchange.accounts.effective_permissions(root) == ROLES["admin"]
+    assert type(exchange.keys).__name__ == "KeyService"
+    assert type(exchange.audit).__name__ == "AuditLogger"
+
+
+def test_qt14_legacy_roles_are_rejected_and_never_grant_permissions(portal):
+    exchange, root = portal
+    accounts = exchange.accounts
+    legacy = ("auditor", "key_officer", "account_manager", "role_manager")
+    current = accounts.login("alice", PASSWORD)
+    assert set(ROLES) == {"user", "admin"}
+    for role in legacy:
+        with pytest.raises(CryptoException, match="Vai trò không hợp lệ"):
+            accounts.assign_roles(root, "alice", ["admin", role])
+    assert accounts.validate_session(current.token).roles == {"user"}
+
+    # These rows simulate a pre-QT14 database in an isolated fixture.
+    with exchange.database.transaction(write=True) as conn:
+        conn.executemany("INSERT INTO account_role VALUES (?,?)", [("alice", r) for r in legacy])
+    view = accounts.login("alice", PASSWORD)
+    assert view.account.roles == accounts.validate_session(current.token).roles == {"user"}
+    assert accounts.effective_permissions(view.token) == ROLES["user"]
     with pytest.raises(PermissionError):
-        accounts.set_status(assigner, "bobby", False)
+        accounts.assign_roles(view.token, "alice", ["admin"])
+    assert accounts.roles_for_assignment(root, "alice") == {"user"}
+    assert next(u for u in accounts.list_accounts(root) if u.id == "alice").roles == {"user"}
+    with exchange.database.transaction() as conn:
+        assert {row[0] for row in conn.execute(
+            "SELECT role FROM account_role WHERE account_id='alice'"
+        )} == {"user", *legacy}
+
+    accounts.assign_roles(root, "alice", ["admin"])
     with pytest.raises(PermissionError):
-        accounts.assign_roles(assigner, "bobby", ["auditor"])
-    accounts.assign_roles(assigner, "bobby", ["role_manager"])
-    assert accounts.roles_for_assignment(assigner, "bobby") == {"user", "role_manager"}
-    assert accounts.login("bobby", PASSWORD).account.name == "Robert"
+        accounts.validate_session(view.token)
+    assert accounts.login("alice", PASSWORD).account.roles == {"user", "admin"}
+    with exchange.database.transaction() as conn:
+        assert {row[0] for row in conn.execute(
+            "SELECT role FROM account_role WHERE account_id='alice'"
+        )} == {"user", "admin"}
+
+
+@pytest.mark.parametrize(
+    ("action", "permission"),
+    [
+        ("set_status", Permission.ACCOUNT_MANAGE),
+        ("assign_roles", Permission.ROLE_ASSIGN),
+        ("revoke_key", Permission.KEY_REVOKE),
+        ("view_audit", Permission.AUDIT_READ),
+    ],
+)
+def test_qt9_permission_lost_at_write_recheck_records_one_denial(
+    portal, monkeypatch, action, permission
+):
+    exchange, root = portal
+    accounts = exchange.accounts
+    alice = accounts.login("alice", PASSWORD).token
+    original = exchange.access.require_permission
+    attempts = []
+
+    def check(conn, token, required):
+        if required == permission:
+            attempts.append(conn)
+            if len(attempts) == 2:
+                raise PermissionError("Quyền đã thay đổi.")
+        return original(conn, token, required)
+
+    operations = {
+        "set_status": lambda: accounts.set_status(root, "alice", False),
+        "assign_roles": lambda: accounts.assign_roles(root, "alice", ["admin"]),
+        "revoke_key": lambda: exchange.keys.revoke(root, "alice", "0" * 32),
+        "view_audit": lambda: exchange.audit.read_all(root),
+    }
+    with monkeypatch.context() as scoped:
+        scoped.setattr(exchange.access, "require_permission", check)
+        with pytest.raises(PermissionError, match="Quyền đã thay đổi"):
+            operations[action]()
+    assert len(attempts) == 2 and attempts[0] is not attempts[1]
+    assert accounts.validate_session(alice).roles == {"user"}
+    findings = [e for e in exchange.audit.read_all(root) if e.action == action]
+    assert [(item.actor, item.result) for item in findings] == [("root", "denied")]
 
 
 def test_password_and_all_sessions_roll_back_if_the_success_audit_fails(portal):

@@ -16,6 +16,7 @@ from secure_messaging.business.crypto.ecc_cipher import EccCipher
 from secure_messaging.business.crypto.interfaces import ICipher
 from secure_messaging.business.crypto.rsa_cipher import RsaCipher
 from secure_messaging.entities.cipher_type import CipherType
+from secure_messaging.entities.keys import PublicKey, VerificationKey
 from secure_messaging.infrastructure.exceptions import CryptoException
 
 SymmetricCreator = Callable[[bytes], ICipher]
@@ -58,6 +59,10 @@ class CipherFactory:
             raise CryptoException(
                 f"Thuật toán {cipher_type.value} không hỗ trợ mã hóa bất đối xứng"
             )
+        if creator in (RsaCipher, EccCipher) and isinstance(key_pair, PublicKey):
+            # Existing built-in ciphers use this adapter to select their
+            # public-only constructor path; do not supply a private key.
+            key_pair = VerificationKey(key_pair.export())
         return creator(key_pair)
 
     @classmethod
