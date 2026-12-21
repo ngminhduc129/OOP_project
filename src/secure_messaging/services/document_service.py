@@ -72,6 +72,8 @@ class DocumentService:
         try:
             recipient = normalize_id(recipient_id)
             outcome = replace(outcome, recipient=recipient)
+            if recipient == actor.id:
+                raise CryptoException("Không thể gửi tài liệu cho chính mình.")
             with self._db.transaction() as conn:
                 self._check_sender(conn, token, actor.id)
                 recipient_key = self._recipient(conn, recipient)
