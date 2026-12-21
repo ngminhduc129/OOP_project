@@ -59,6 +59,7 @@ Các vai trò khai báo sẵn là `user`, `admin`, `auditor`, `key_officer`, `ac
 ## Kiểm thử và đóng gói
 
 ```powershell
+.\.venv\Scripts\python -m ruff check src tests
 .\.venv\Scripts\python -m pytest -q tests
 .\.venv\Scripts\python -m pytest -q tests/exchange
 .\.venv\Scripts\python -m pip install -e ".[package]"
@@ -66,6 +67,8 @@ Các vai trò khai báo sẵn là `user`, `admin`, `auditor`, `key_officer`, `ac
 .\dist\CryptoLab.exe --help
 .\.venv\Scripts\python -m PyInstaller --noconfirm --onefile --windowed --name CryptoLab-Desktop --paths src --icon src/secure_messaging/ui/assets/cryptolab.ico --add-data "src/secure_messaging/ui/assets:secure_messaging/ui/assets" CryptoLab.pyw
 ```
+
+Hoặc chạy `tools\build_exe.cmd` để làm cả hai bước build trên. Máy không có Tkinter sẽ bỏ qua `tests/exchange/test_desktop.py`.
 
 Copy `CryptoLab.exe` ra máy Windows tương thích rồi chạy trên CSDL rỗng. Không kèm thư mục `data` đang dùng. Build ở Windows không chứng minh bản Linux/macOS chạy được.
 
