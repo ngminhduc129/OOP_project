@@ -48,7 +48,7 @@ class AppConfig:
             if (
                 not isinstance(value, str)
                 or not value
-                or Path(value).is_absolute()
+                or Path(value).anchor
                 or ".." in Path(value).parts
             ):
                 raise CryptoException("Expected a relative data path")
