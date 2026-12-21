@@ -22,8 +22,8 @@ _HISTORICAL = frozenset({"decrypt", "verify"})
 
 
 def _password(value, confirmation=None):
-    if not isinstance(value, bytes) or not 1 <= len(value) <= 128:
-        raise CryptoException("Cần mật khẩu bảo vệ khóa riêng (tối đa 128 byte).")
+    if not isinstance(value, bytes) or not 8 <= len(value) <= 128:
+        raise CryptoException("Mật khẩu bảo vệ khóa riêng cần 8–128 byte.")
     if confirmation is not None and (
         not isinstance(confirmation, bytes) or not hmac.compare_digest(value, confirmation)
     ):
