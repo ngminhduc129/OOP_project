@@ -7,7 +7,7 @@ from secure_messaging.business.signing.document_payload import DocumentPayload
 from secure_messaging.business.signing.signers import HashService, ISigner
 from secure_messaging.entities.identity import DigitalSignature
 from secure_messaging.infrastructure.exceptions import CryptoException
-from secure_messaging.infrastructure.key_errors import KeyRevokedException
+from secure_messaging.infrastructure.key_errors import KeyExpiredException, KeyRevokedException
 
 if TYPE_CHECKING:
     from secure_messaging.services.exchange_audit import IMessageObserver
@@ -38,6 +38,9 @@ class SecureMessenger:
             return value
         except KeyRevokedException:
             reason = "Key revoked"
+            raise
+        except KeyExpiredException:
+            reason = "Key expired"
             raise
         finally:
             event = {
