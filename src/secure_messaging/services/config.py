@@ -22,7 +22,8 @@ class AppConfig:
         if not isinstance(raw, dict):
             raise CryptoException("Expected a settings object")
         settings = self._defaults | raw
-        if settings["key_size"] not in (2048, 3072, 4096):
+        key_size = settings["key_size"]
+        if type(key_size) is not int or key_size not in (2048, 3072, 4096):
             raise CryptoException("Invalid RSA key_size")
         for key in ("key_dir", "audit_path"):
             value = settings[key]
