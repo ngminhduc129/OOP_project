@@ -1,83 +1,73 @@
 # CryptoLab
 
-Ứng dụng Python chạy **cục bộ trên một máy**, có nhiều tài khoản dùng chung một cơ sở dữ liệu SQLite. Mỗi lần gửi có một người gửi và một người nhận. Người gửi ký bằng khóa riêng của mình, rồi mã hóa gói bằng khóa công khai người nhận. Hộp thư chỉ lưu gói đã mã hóa; người nhận không xem được bản rõ trước khi xác minh chữ ký.
+Ứng dụng desktop minh họa cách **ký, mã hóa, gửi và xác minh tài liệu** giữa nhiều tài khoản trên cùng một máy. CryptoLab dùng Python, Tkinter và SQLite; không cần máy chủ. Đây là đồ án OOP, chưa được thẩm định bảo mật: chỉ dùng dữ liệu và khóa mẫu.
 
-Đây là bài tập OOP, chưa thẩm định bảo mật. Không dùng dữ liệu hoặc khóa thật. Tài khoản ứng dụng không thay thế việc kiểm soát quyền truy cập file SQLite ở cấp hệ điều hành. Không có máy chủ, phê duyệt nhiều cấp hoặc đồng bộ qua mạng.
+## 1. Clone và chạy trên Windows
 
-## CryptoLab Desktop trên Windows
-
-Để chạy đúng bản mã nguồn hiện tại, mở `CryptoLab.pyw` bằng Python có Tkinter hoặc chạy `python -m secure_messaging --desktop` sau khi cài đặt như bên dưới. Dùng `--demo` để vào thẳng ba cửa sổ mẫu. Chỉ chạy `dist/CryptoLab-Desktop.exe` nếu đã đóng gói lại từ commit muốn thử; bản EXE đã tạo trước đó không tự cập nhật theo Git.
-
-- **Demo nhanh** mở Alice (RSA), Bob (ECC) và Admin. Nhập văn bản hoặc chọn tệp ở Alice, bấm **Gửi tài liệu**, chọn dòng trong hộp thư Bob và bấm **Mở tài liệu**. Admin xem nhật ký hoặc vào **Khóa hệ thống** để thu hồi đúng phiên bản. Khi cửa sổ hẹp, bấm **☰ Menu** để mở thanh điều hướng. Chọn một mục, bấm ra ngoài hoặc nhấn Esc để đóng.
-- Mỗi lần demo tạo cơ sở dữ liệu tạm và mật khẩu ngẫu nhiên trong bộ nhớ. Đóng hết ba cửa sổ để kết thúc phiên và dọn dữ liệu mẫu. Tệp bạn chủ động lưu ra ngoài vẫn còn.
-- **Đăng nhập / Đăng ký** dùng chung `data/exchange.sqlite3` với console khi chạy từ dự án. Khi kho trống, tạo quản trị viên đầu tiên trên màn hình cài đặt hoặc chạy `CryptoLab.cmd --init-admin`. Sau đó mới mở đăng ký người dùng. Tài khoản thật phải tự đặt mật khẩu bảo vệ khóa. Khi di chuyển riêng bản EXE, dữ liệu nằm cạnh EXE trong thư mục `data`.
-- **Khóa cá nhân** cho phép tạo cặp khóa lần đầu, thay khóa và theo dõi từng phiên bản. Để mở tài liệu nhận trước khi thay khóa, dùng mật khẩu bảo vệ của phiên bản khóa tương ứng. Khi gửi tài liệu, hệ thống tự tra khóa công khai phù hợp của người nhận.
-- **Tổng quan** hiển thị trạng thái khóa, số tài liệu và năm giao dịch gần nhất. Tài khoản thật có mục **Đổi mật khẩu** riêng. Các mục quản trị hiển thị theo quyền của phiên.
-
-### Công cụ mật mã độc lập
-
-Tài khoản đã đăng nhập có thể mở **Mã hóa**, **Giải mã**, **Ký số** và **Xác minh chữ ký** theo quyền gửi/nhận hiện có (UC23–UC26). Màn **Khóa công khai** riêng chỉ có trong Demo nhanh. Công cụ độc lập không tạo giao dịch trong hộp thư; các thao tác **Gửi tài liệu** và **Mở tài liệu** vẫn là luồng riêng. Có thể chọn văn bản hoặc tệp tối đa 8 MiB.
-
-- **Khóa công khai** tra cứu theo mã tài khoản, sao chép Base64 và mở công cụ mã hóa hoặc xác minh.
-
-- **Mã hóa → Giải mã** dùng gói JSON CryptoLab phiên bản 1. AES-GCM (128, 192 hoặc 256 bit) và ChaCha20-Poly1305 (256 bit) dùng khóa hex tự nhập hoặc tạo ngẫu nhiên. Lưu khóa riêng với gói mã trước khi rời trang. Khóa đã chép có thể còn trong bộ nhớ tạm của hệ điều hành.
-- Với RSA hybrid hoặc ECC (ECIES), chọn chủ khóa công khai có thuật toán tương ứng. Chỉ tài khoản nhận dùng được khóa riêng để mở gói. Bản mã độc lập không xác thực danh tính người gửi. Dùng **Gửi tài liệu** khi cần cả chữ ký lẫn mã hóa.
-- **Ký số → Xác minh chữ ký** dùng RSA-PSS hoặc ECDSA theo khóa hiện hành. Giữ tệp gốc và chữ ký JSON. Chọn **Chuyển sang xác minh**, kiểm tra lần đầu, sửa một ký tự rồi kiểm tra lại. Mặc định hệ thống kiểm tra phiên bản khóa đã đăng ký và từ chối khóa bị thu hồi. Dán khóa thủ công chỉ kiểm tra sự khớp với khóa đó. Thời điểm trong gói do bên tạo khai báo, không có dịch vụ chứng thực thời gian.
-- Khung xem trước giới hạn 8.192 ký tự. **Lưu tệp** lấy toàn bộ dữ liệu và cần một tên tệp mới.
-
-## Chạy
-
-Cần Python 3.11+ với trình điều khiển SQLite và `cryptography`. Trong thư mục repo:
+**Cần có:** Git và Python **3.11 trở lên** có Tkinter. Mở **PowerShell** và chạy:
 
 ```powershell
-python -m venv .venv
-.\.venv\Scripts\python -m pip install -e ".[dev]"
-.\.venv\Scripts\python -m secure_messaging --init-admin
-.\.venv\Scripts\python -m secure_messaging
+git clone https://github.com/ngminhduc129/OOP_project.git
+cd OOP_project
+py -3 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -e .
+.\.venv\Scripts\python.exe -m secure_messaging --demo
 ```
 
-- Chỉ dùng `--init-admin` trên **CSDL trống**. Nếu đã tạo quản trị viên từ Desktop, bỏ qua lệnh này. Không có mật khẩu mặc định.
-- Trên Windows, sau khi cài thư viện, có thể mở `CryptoLab.cmd`. Nếu Python không nằm trên PATH, chạy bằng đường dẫn trong lệnh trên.
-- Dùng `--db data/demo.sqlite3` cho một CSDL thử riêng; dùng **cùng đường dẫn** giữa khởi tạo và chạy. Mặc định ứng dụng dùng `data/exchange.sqlite3` tương đối với thư mục hiện hành.
-- Bản Tkinter cũ còn ở `--legacy-demo`, chỉ dùng để minh họa thao tác mật mã đời trước. Alice/Bob/Admin ở đó là danh tính mô phỏng và không chia sẻ CSDL với menu nhiều tài khoản.
+Lệnh cuối mở **ba cửa sổ Alice, Bob và Admin** với dữ liệu mẫu. Không cần đăng ký, đặt mật khẩu hay tạo khóa trước. Các lệnh gọi thẳng Python trong `.venv`, nên không cần kích hoạt môi trường ảo.
 
-## Demo nhiều tài khoản
+> **Chỉ muốn mở app, không clone?** Tải [CryptoLab-Desktop.exe cho Windows x64](https://github.com/ngminhduc129/OOP_project/releases/download/cryptolab-desktop-c81de49/CryptoLab-Desktop.exe), mở file rồi chọn **Demo nhanh**. EXE phát hành từ commit `c81de49`; nó không tự cập nhật khi bạn kéo mã nguồn mới.
 
-1. Đăng ký Alice và Bob, đăng nhập từng tài khoản và tạo cặp khóa. Chọn RSA cho Alice và ECC P-256 cho Bob. Mật khẩu đăng nhập độc lập với mật khẩu bảo vệ khóa riêng.
-2. Alice gửi văn bản hoặc tệp cho Bob; lưu mã giao dịch từ lịch sử gửi. Bob mở hộp thư và dùng mật khẩu bảo vệ phiên bản khóa nhận. Chỉ xem/lưu được nội dung khi giải mã và xác minh đều qua.
-3. Đăng nhập tài khoản thứ ba: không có gói của Bob. Sau khi Bob thay khóa, Bob dùng mật khẩu của phiên bản cũ để mở gói cũ. Nếu khóa đó bị thu hồi, gói cũ không mở được.
-4. Quản trị viên thử tách sửa thông tin/trạng thái với gán vai trò. Khóa tài khoản hoặc đổi vai trò làm mất hiệu lực phiên cũ. Quyền quản trị không cho đọc hộp thư người khác.
+## 2. Demo gửi và nhận tài liệu
 
-Hệ thống có **hai vai trò**: **Người dùng** (`user`) gửi và nhận tài liệu, quản lý khóa của mình; **Quản trị viên** (`admin`) kế thừa các quyền đó và có thêm quyền quản lý tài khoản, gán vai trò, thu hồi khóa và xem nhật ký. Mọi tài khoản đều giữ vai trò `user`; thao tác phân quyền chỉ gán hoặc gỡ `admin`. Quyền quản trị không cho đọc hộp thư tài khoản khác. Mỗi phiên tối đa 8 giờ; khi lưu bản đã xác minh, ứng dụng không ghi đè tệp hiện có.
+| Cửa sổ | Bước thực hiện | Kết quả cần thấy |
+| --- | --- | --- |
+| **Alice** | Vào **Gửi tài liệu**, chọn Bob, nhập văn bản mẫu rồi gửi. | **Đã gửi** có giao dịch mới thành công. |
+| **Bob** | Vào **Hộp thư đến**, chọn giao dịch rồi bấm **Mở tài liệu**. | Nội dung hiện sau khi giải mã và xác minh chữ ký thành công. |
+| **Admin** | Mở **Nhật ký hoạt động**. Nếu cần minh họa lỗi, vào **Khóa hệ thống** và thu hồi phiên bản khóa dùng để nhận của Bob. | Nhật ký ghi thao tác. Khi Bob mở lại giao dịch dùng khóa đã thu hồi, ứng dụng từ chối. |
 
-## Tài liệu v2 và nâng cấp SQLite
+Đóng cả ba cửa sổ để kết thúc Demo. Demo dùng một cơ sở dữ liệu tạm, không thay đổi dữ liệu của chế độ thường.
 
-- Mọi giao dịch gửi mới đều dùng định dạng ký **v2**. Với RSA-PSS, chọn SHA-256 (mặc định), SHA-384 hoặc SHA-512; ECDSA P-256 chỉ dùng SHA-256. Thuật toán mã hóa theo khóa của người nhận. **V1 chỉ được đọc và xác minh để tương thích với tài liệu đã gửi trước đó**, không dùng để tạo giao dịch mới. Phiên bản JSON của công cụ mã hóa độc lập trong Demo không phải phiên bản ký của giao dịch gửi.
-- Khi mở kho cũ, ứng dụng thêm cột phiên bản chữ ký, thời điểm thu hồi và lý do ghi nhật ký trong một giao dịch. Nên sao lưu tệp SQLite khi đã đóng ứng dụng trước khi nâng cấp. Cơ sở dữ liệu cũ có tài khoản nhưng thiếu người có quyền gán vai trò cần xử lý riêng. Ứng dụng không tự nâng quyền cho tài khoản bất kỳ.
-- Sau khi khóa hết hạn hoặc bị thu hồi, dùng **Thay cặp khóa**. Khóa đã thay hoặc hết hạn chỉ mở được gói gửi khi khóa còn hiệu lực. Khóa đã thu hồi bị chặn cả với tài liệu cũ. Đổi mật khẩu đăng nhập hủy mọi phiên, giữ nguyên mật khẩu khóa.
-- Hệ thống giữ tối thiểu một tài khoản hoạt động có quyền gán vai trò. Nhật ký ghi thao tác bị từ chối và ghi riêng các bước mật mã. Nếu lưu nhật ký thất bại, giao dịch bị hoàn tác. Chỉ trả danh sách hoặc tài liệu đã xác minh sau khi ghi thành công.
+## 3. Chạy chế độ thường
 
-## Kiểm thử và đóng gói
-
-Bản mã nguồn [`a54ed53`](https://github.com/ngminhduc129/OOP_project/commit/a54ed534a77f4359b7ef23bba4f3005a8f894e8e) đã qua **372/372 kiểm thử** trong một lượt chạy Windows. Kết quả này không áp dụng cho EXE đã đóng gói trước đó.
+Từ thư mục repo:
 
 ```powershell
-.\.venv\Scripts\python -m pytest -q tests
-.\.venv\Scripts\python -m pytest -q tests/exchange
-.\.venv\Scripts\python -m pip install -e ".[package]"
-.\.venv\Scripts\python -m PyInstaller --noconfirm --onefile --console --name CryptoLab --paths src --add-data "src/secure_messaging/ui/assets:secure_messaging/ui/assets" tools/cryptolab_entry.py
-.\dist\CryptoLab.exe --help
-.\.venv\Scripts\python -m PyInstaller --noconfirm --onefile --windowed --name CryptoLab-Desktop --paths src --icon src/secure_messaging/ui/assets/cryptolab.ico --add-data "src/secure_messaging/ui/assets:secure_messaging/ui/assets" CryptoLab.pyw
+# Giao diện desktop
+.\.venv\Scripts\python.exe -m secure_messaging --desktop
+
+# Hoặc giao diện dòng lệnh
+.\.venv\Scripts\python.exe -m secure_messaging
 ```
 
-Copy `CryptoLab.exe` ra máy Windows tương thích rồi chạy trên CSDL rỗng. Không kèm thư mục `data` đang dùng. Build ở Windows không chứng minh bản Linux/macOS chạy được.
+- **Lần đầu:** tạo Quản trị viên trên màn hình thiết lập. Nếu chỉ dùng dòng lệnh, chạy `.\.venv\Scripts\python.exe -m secure_messaging --init-admin` trên CSDL trống. Không có mật khẩu mặc định.
+- **Thử với hai tài khoản:** đăng ký người dùng, đăng nhập từng tài khoản và tạo cặp khóa trong **Khóa cá nhân**. Mật khẩu bảo vệ khóa khác với mật khẩu đăng nhập.
+- **Dữ liệu:** khi chạy từ thư mục repo, mặc định dùng `data/exchange.sqlite3`. EXE đặt ngoài repo lưu dữ liệu trong thư mục `data` cạnh EXE. Muốn thử riêng, dùng cùng tham số `--db data/thu-nghiem.sqlite3` cho cả lúc thiết lập và lúc mở app. Không commit `data/`, mật khẩu hoặc khóa riêng.
+- **Nếu Demo không mở:** chạy `.\.venv\Scripts\python.exe -m tkinter` để xác nhận Python có Tkinter. Nếu PowerShell không nhận `py`, dùng `python` cho lệnh tạo môi trường ảo sau khi xác nhận phiên bản bằng `python --version`.
 
-## Kiến trúc và tài liệu
+## 4. Tính năng và giới hạn
 
-- Tài khoản và khóa: `AccountService`, `AccessService`, `KeyService` trong `versioned_key_service.py` và các kho dùng chung `SqliteUnitOfWork`.
-- Trao đổi: `DocumentService` dùng `CryptoContextFactory` tạo `SecureMessenger` riêng từng lượt và `CipherFactory` tạo thuật toán mã hóa. RSA-OAEP bọc khóa AES-256; ECIES dùng ECDH + HKDF rồi AES-GCM. Chữ ký RSA-PSS/ECDSA ký cả nội dung và thông tin giao dịch, băm đúng một lần theo cấu hình của giao dịch. ChaCha20-Poly1305 là phần kỹ thuật nền độc lập, không thay AES-GCM của gói gửi theo Sheet.
-- Quản trị: kiểm phiên, quyền theo vai trò, thu hồi đúng phiên bản; nhật ký chỉ có metadata. Khóa riêng lưu bằng PKCS#8 mã hóa; bỏ tham chiếu sau dùng, không khẳng định Python xóa sạch mọi bản sao trong bộ nhớ.
-- Chuẩn thiết kế: [Sheet OOP CryptoLab](https://docs.google.com/spreadsheets/d/1gFslZv_xJqyHe4Zk-93T5r6IkbhblCdGQBzpCpBbF9U/edit), gồm Use Case, quy tắc, sơ đồ tuần tự và UML.
-- Tài liệu đối chiếu trong repo: [Hợp đồng tích hợp](docs/report/t04_contracts_multiuser.md), [bản UML trong repo](docs/uml/multiuser_classes.mmd) và [bản sơ đồ gửi/nhận trong repo](docs/uml/multiuser_sequences.mmd). Hai bản Mermaid này chưa đồng bộ hoàn toàn với Sheet và mã nguồn hiện tại.
+- **Người dùng:** quản lý khóa cá nhân, gửi/nhận tài liệu, xem lịch sử và dùng các công cụ **Mã hóa**, **Giải mã**, **Ký số**, **Xác minh chữ ký** theo quyền. Công cụ độc lập không tạo giao dịch trong hộp thư; màn **Khóa công khai** riêng chỉ có trong Demo.
+- **Quản trị viên:** quản lý tài khoản, gán/gỡ vai trò quản trị, thu hồi khóa và xem nhật ký. Vai trò quản trị không cho đọc hộp thư người khác.
+- **Định dạng:** giao dịch gửi mới dùng chữ ký **v2**; vẫn đọc và xác minh giao dịch v1 cũ. Phiên bản JSON của công cụ độc lập là định dạng riêng.
+- **Giới hạn:** một người gửi và một người nhận mỗi giao dịch, tệp tối đa 8 MiB, không đồng bộ qua mạng. Sao lưu CSDL khi đã đóng app trước khi nâng cấp.
 
-Code dùng PEP 8; khi tạo PR, tách theo task và giao thành viên còn lại review. Không commit `data/`, mật khẩu, khóa riêng, hoặc file build.
+## 5. Kiểm thử và đọc mã nguồn
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -e ".[dev]"
+.\.venv\Scripts\python.exe -m pytest -q
+.\.venv\Scripts\python.exe -m ruff check src tests
+```
+
+Mã nguồn tại [`c81de49`](https://github.com/ngminhduc129/OOP_project/commit/c81de492d6c1b11cf2f21f2fd1d82ad96f249ab0) đã qua **385/385 ca kiểm thử trên Windows**. Kết quả này là của mã nguồn, không thay thế kiểm thử EXE trên máy khác.
+
+| Thư mục | Nội dung |
+| --- | --- |
+| [`src/secure_messaging/ui/`](src/secure_messaging/ui) | Giao diện desktop và dòng lệnh. |
+| [`src/secure_messaging/services/`](src/secure_messaging/services) | Tài khoản, phân quyền, quản lý khóa và luồng gửi/nhận. |
+| [`src/secure_messaging/business/`](src/secure_messaging/business) | Các thành phần mã hóa, chữ ký và số học. |
+| [`src/secure_messaging/entities/`](src/secure_messaging/entities), [`infrastructure/`](src/secure_messaging/infrastructure) | Mô hình dữ liệu, kho và giao dịch SQLite. |
+| [`tests/`](tests) | Kiểm thử đơn vị, tích hợp và giao diện. |
+
+Thiết kế: [Sheet OOP CryptoLab](https://docs.google.com/spreadsheets/d/1gFslZv_xJqyHe4Zk-93T5r6IkbhblCdGQBzpCpBbF9U/edit) và [hợp đồng tích hợp](docs/report/t04_contracts_multiuser.md).
