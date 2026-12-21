@@ -8,3 +8,4 @@ __pycache__/
 *.spec
 .venv/
 *.egg-info/
+/out/
