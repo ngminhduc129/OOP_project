@@ -14,7 +14,8 @@ class AuditLogger:
 
     def on_message_processed(self, event):
         record = {field: event[field] for field in ("time", "user", "action", "result")}
-        record.update({field: event[field] for field in ("algorithm", "owner", "reason") if field in event})
+        optional = ("algorithm", "owner", "reason")
+        record.update({field: event[field] for field in optional if field in event})
         self._append(record)
 
     def _append(self, record):
@@ -36,6 +37,11 @@ class AuditLogger:
             lines = []
         except OSError as exc:
             raise CryptoException("Cannot read audit log") from exc
-        lines.append(self._append({"time": datetime.now(UTC).isoformat(),
-                                       "user": requester.name, "action": "view_log", "result": "ok"}))
+        viewed = {
+            "time": datetime.now(UTC).isoformat(),
+            "user": requester.name,
+            "action": "view_log",
+            "result": "ok",
+        }
+        lines.append(self._append(viewed))
         return lines

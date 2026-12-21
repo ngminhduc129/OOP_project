@@ -12,7 +12,9 @@ from secure_messaging.infrastructure.exceptions import CryptoException
 def _key_algorithm(key):
     if isinstance(key, (rsa.RSAPublicKey, rsa.RSAPrivateKey)) and key.key_size >= 2048:
         return "RSA"
-    if isinstance(key, (ec.EllipticCurvePrivateKey, ec.EllipticCurvePublicKey)) and isinstance(key.curve, ec.SECP256R1):
+    if isinstance(key, (ec.EllipticCurvePrivateKey, ec.EllipticCurvePublicKey)) and isinstance(
+        key.curve, ec.SECP256R1
+    ):
         return "ECC"
     raise CryptoException("Unsupported key")
 
@@ -36,7 +38,9 @@ class VerificationKey:
 class AsymmetricKey:
     def __init__(self, key, created_at, expires_at):
         self._algorithm = _key_algorithm(key)
-        if any(not isinstance(t, datetime) or t.utcoffset() is None for t in (created_at, expires_at)):
+        if any(
+            not isinstance(t, datetime) or t.utcoffset() is None for t in (created_at, expires_at)
+        ):
             raise CryptoException("Expected timezone-aware dates")
         self._created_at, self._expires_at = created_at, expires_at
         self._bits = key.key_size
