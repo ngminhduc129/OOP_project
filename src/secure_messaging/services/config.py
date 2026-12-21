@@ -42,7 +42,12 @@ class AppConfig:
             value = settings[key]
             if not isinstance(value, str) or not value or Path(value).is_absolute() or ".." in Path(value).parts:
                 raise CryptoException("Expected a relative data path")
-        if not isinstance(settings["admins"], list) or not all(isinstance(a, str) for a in settings["admins"]):
+        admins = settings["admins"]
+        if (
+            not isinstance(admins, list)
+            or not all(isinstance(a, str) and a.strip() for a in admins)
+            or len(set(admins)) != len(admins)
+        ):
             raise CryptoException("Invalid administrator list")
         self._settings = settings
         return self
