@@ -69,3 +69,7 @@ Mã nguồn tại [`c81de49`](https://github.com/ngminhduc129/OOP_project/commit
 | [`src/secure_messaging/business/`](src/secure_messaging/business) | Các thành phần mã hóa, chữ ký và số học. |
 | [`src/secure_messaging/entities/`](src/secure_messaging/entities), [`infrastructure/`](src/secure_messaging/infrastructure) | Mô hình dữ liệu, kho và giao dịch SQLite. |
 | [`tests/`](tests) | Kiểm thử đơn vị, tích hợp và giao diện. |
+
+## Tài liệu dự án
+
+Xem [mục lục tài liệu](docs/README.md) để tìm sơ đồ, báo cáo kỹ thuật và kế hoạch lưu trữ.
