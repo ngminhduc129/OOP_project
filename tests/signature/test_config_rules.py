@@ -42,3 +42,10 @@ def test_tc25_accepts_valid_custom_settings(tmp_path):
 
 def test_tc25_shipped_config_file_still_loads():
     assert AppConfig(ROOT / "config.json").load().get("key_size") == 2048
+
+
+def test_role_catalog_in_file_is_ignored_not_trusted(tmp_path):
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps({"role_catalog": {"user": ["assign_roles"]}}), encoding="utf-8")
+    catalog = AppConfig(path).load().get("role_catalog")
+    assert "assign_roles" not in catalog["user"][1]

@@ -36,6 +36,8 @@ class AppConfig:
             raise CryptoException("Invalid config.json") from exc
         if not isinstance(raw, dict):
             raise CryptoException("Expected a settings object")
+        # role_catalog is fixed in code (QT14); a value in the file is ignored, not an error.
+        raw = {key: value for key, value in raw.items() if key != "role_catalog"}
         unknown = set(raw) - set(self._defaults)
         if unknown:
             raise CryptoException("Unknown setting: " + ", ".join(sorted(unknown)))
