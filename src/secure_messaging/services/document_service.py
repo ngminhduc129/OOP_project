@@ -79,6 +79,9 @@ class DocumentService:
         stage = "invalid_recipient"
         try:
             recipient = normalize_id(recipient_id)
+            if recipient == actor.id:
+                outcome = replace(outcome, recipient=recipient)
+                raise CryptoException("Không thể gửi tài liệu cho chính mình.")
             with self._db.transaction() as conn:
                 self._check_sender(conn, token, actor.id)
                 recipient_status = self._accounts.get_status(conn, recipient)
