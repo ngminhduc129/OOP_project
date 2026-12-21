@@ -31,6 +31,9 @@ class AppConfig:
             raise CryptoException("Invalid config.json") from exc
         if not isinstance(raw, dict):
             raise CryptoException("Expected a settings object")
+        unknown = set(raw) - set(self._defaults)
+        if unknown:
+            raise CryptoException("Unknown setting: " + ", ".join(sorted(unknown)))
         settings = self._defaults | raw
         key_size = settings["key_size"]
         if type(key_size) is not int or key_size not in (2048, 3072, 4096):
