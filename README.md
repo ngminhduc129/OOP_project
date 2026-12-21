@@ -14,9 +14,9 @@
 - **Khóa cá nhân** cho phép tạo cặp khóa lần đầu, thay khóa và theo dõi từng phiên bản. Để mở tài liệu nhận trước khi thay khóa, dùng mật khẩu bảo vệ của phiên bản khóa tương ứng. Khi gửi tài liệu, hệ thống tự tra khóa công khai phù hợp của người nhận.
 - **Tổng quan** hiển thị trạng thái khóa, số tài liệu và năm giao dịch gần nhất. Tài khoản thật có mục **Đổi mật khẩu** riêng. Các mục quản trị hiển thị theo quyền của phiên.
 
-### Công cụ mật mã chỉ có trong Demo nhanh
+### Công cụ mật mã độc lập
 
-**Mã hóa**, **Giải mã**, **Ký số**, **Xác minh chữ ký** và **Khóa công khai** là năm màn minh họa riêng trong Desktop Demo, không hiện ở menu tài khoản thật. Với tài khoản thật, các thao tác liên quan được thực hiện bên trong luồng **Gửi tài liệu** và **Mở tài liệu**. Công cụ Demo ghi nhật ký riêng và không tạo giao dịch trong hộp thư. Có thể chọn văn bản hoặc tệp tối đa 8 MiB.
+Tài khoản đã đăng nhập có thể mở **Mã hóa**, **Giải mã**, **Ký số** và **Xác minh chữ ký** theo quyền gửi/nhận hiện có (UC23–UC26). Màn **Khóa công khai** riêng chỉ có trong Demo nhanh. Công cụ độc lập không tạo giao dịch trong hộp thư; các thao tác **Gửi tài liệu** và **Mở tài liệu** vẫn là luồng riêng. Có thể chọn văn bản hoặc tệp tối đa 8 MiB.
 
 - **Khóa công khai** tra cứu theo mã tài khoản, sao chép Base64 và mở công cụ mã hóa hoặc xác minh.
 
