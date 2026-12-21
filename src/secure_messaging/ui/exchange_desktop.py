@@ -59,7 +59,7 @@ PAGES = {
 }
 
 
-DEMO_ONLY_PAGES = frozenset({"encrypt", "decrypt", "sign", "verify", "public"})
+DEMO_ONLY_PAGES = frozenset({"public"})
 
 
 def key_state(key):

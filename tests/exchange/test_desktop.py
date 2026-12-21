@@ -244,7 +244,9 @@ def test_register_login_and_rotate_keys(desktop, monkeypatch):
     from secure_messaging.ui.components import QuickActionButton
 
     shortcuts = controls(window.body, QuickActionButton)
-    assert [item.cget("text").splitlines()[0] for item in shortcuts] == ["Hộp thư đến"]
+    assert [item.cget("text").splitlines()[0] for item in shortcuts] == [
+        "Hộp thư đến", "Ký số", "Xác minh"
+    ]
     style = ttk.Style(app.root)
     kind = shortcuts[0].cget("style")
     idle = style.lookup(kind, "background")
@@ -289,6 +291,63 @@ def test_register_login_and_rotate_keys(desktop, monkeypatch):
     assert Exchange(app.path).accounts.login("owner", "changed-password").account.id == "owner"
 
 
+def editable(w):
+    return next(t for t in controls(w.body, tk.Text) if t.cget("state") == "normal")
+
+
+def result(w):
+    return next(t for t in controls(w.body, tk.Text) if t.cget("state") == "disabled").get(
+        "1.0", "end-1c"
+    )
+
+
+def test_real_account_standalone_tools(desktop, monkeypatch):
+    app = desktop
+    x = Exchange(app.path)
+    x.accounts.bootstrap_admin("admin", "Admin", "test-sign-in")
+    x.accounts.register("alice", "Alice", "test-sign-in")
+    session = x.accounts.login("alice", "test-sign-in")
+    password = "test-key-password"
+    x.keys.generate(session.token, "ECC", password.encode(), password.encode())
+    app.open_workspace(x, session)
+    (w,) = app.windows
+    assert not w.sample and w.secret is None
+    assert {"encrypt", "decrypt", "sign", "verify"} <= w.navigation.items.keys()
+    assert not {"public", "users", "roles", "revoke", "audit"} & w.menu.keys()
+
+    def submit(label):
+        app.root.update()
+        click(w.body, label)
+        wait_for(app, lambda: not w.busy)
+
+    message = "Tài liệu độc lập"
+    w.navigation.items["encrypt"][1].invoke()
+    controls(w.body, ttk.Combobox)[0].set("ECC · ECIES")
+    editable(w).insert("1.0", message)
+    submit("Mã hóa")
+    package = result(w)
+    assert "ciphertext" in package, w.status["text"]
+
+    w.navigation.items["decrypt"][1].invoke()
+    secret = controls(w.body, ttk.Entry)[0]
+    secret.insert(0, password)
+    editable(w).insert("1.0", package)
+    submit("Giải mã")
+    assert result(w) == message, w.status["text"]
+
+    w.navigation.items["sign"][1].invoke()
+    assert secret.get() == ""
+    monkeypatch.setattr("tkinter.simpledialog.askstring", lambda *a, **kw: password)
+    editable(w).insert("1.0", message)
+    submit("Ký số")
+    assert "ECDSA" in result(w), w.status["text"]
+    click(w.body, "Chuyển sang xác minh")
+    assert w.page == "verify"
+    submit("Xác minh")
+    assert "Chữ ký hợp lệ" in w.status["text"], w.status["text"]
+    assert not x.documents.list_inbox(w.token) and not x.documents.list_sent(w.token)
+
+
 def test_tool_pages_and_navigation(desktop, monkeypatch, tmp_path):
     app = desktop
     app.quick.invoke()
@@ -305,14 +364,6 @@ def test_tool_pages_and_navigation(desktop, monkeypatch, tmp_path):
     assert alice.page == "encrypt"
     key = next(e for e in controls(alice.body, ttk.Entry) if not isinstance(e, ttk.Combobox)).get()
     assert len(key) == 64
-
-    def editable(w):
-        return next(t for t in controls(w.body, tk.Text) if t.cget("state") == "normal")
-
-    def result(w):
-        return next(t for t in controls(w.body, tk.Text) if t.cget("state") == "disabled").get(
-            "1.0", "end-1c"
-        )
 
     editable(alice).insert("1.0", "Tiếng Việt")
     app.root.update()
@@ -818,8 +869,9 @@ def test_navigation_reuses_pages_without_retaining_input(desktop, monkeypatch):
     w.show("inbox")
     assert w.body is inbox and counts["inbox"] == 5
 
-    assert not {"encrypt", "decrypt", "sign", "verify", "public"} & w.menu.keys()
-    w.tools.open("verify", value="temporary plaintext", signature="temporary signature")
+    assert {"encrypt", "decrypt", "sign", "verify"} <= w.menu.keys()
+    assert "public" not in w.menu
+    w.tools.open("public", owner="alice")
     assert w.page == "inbox" and w.body is inbox and not w.tools.prefill
 
     w.show("password")
@@ -831,7 +883,7 @@ def test_navigation_reuses_pages_without_retaining_input(desktop, monkeypatch):
     w.show("home")
     assert secret.get() == "" and secret.cget("show") == "•"
 
-    assert len(w.menu) == 11
+    assert len(w.menu) == 15
     for page in w.menu:
         w.show(page)
     frames = {page: entry[0] for page, entry in w._pages.items()}
