@@ -710,7 +710,11 @@ class Tooltip:
             padx=S8,
             pady=S4,
         ).pack()
-        self.popup.update_idletasks()
+        popup = self.popup
+        popup.update_idletasks()
+        # Layout can dispatch a focus or destroy event that hides this tooltip.
+        if self.popup is not popup:
+            return
         x = self.widget.winfo_rootx() + self.widget.winfo_width() + S4
         y = self.widget.winfo_rooty()
         if x + self.popup.winfo_reqwidth() > self.widget.winfo_screenwidth():
