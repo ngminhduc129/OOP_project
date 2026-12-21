@@ -5,7 +5,7 @@ from cryptography.hazmat.primitives.asymmetric import ec, rsa
 from secure_messaging.business.arithmetic.ec_point import ECPoint
 from secure_messaging.business.arithmetic.elliptic_curve import EllipticCurve
 from secure_messaging.entities.keys import KeyPair
-from secure_messaging.infrastructure.exceptions import CryptoException
+from secure_messaging.infrastructure.exceptions import AccessDeniedException, CryptoException
 from secure_messaging.infrastructure.key_errors import KeyExpiredException, KeyRevokedException
 from secure_messaging.infrastructure.repositories import IKeyRepository
 
@@ -33,7 +33,7 @@ class KeyService:
 
     def revoke(self, owner, requester):
         if not requester.is_admin():
-            raise PermissionError("Administrator role required")
+            raise AccessDeniedException("Administrator role required")
         self._repo.revoke(owner)
         event = {
             "time": datetime.now(UTC).isoformat(),

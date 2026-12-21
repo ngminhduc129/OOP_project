@@ -2,7 +2,7 @@ import json
 from datetime import UTC, datetime
 from pathlib import Path
 
-from secure_messaging.infrastructure.exceptions import CryptoException
+from secure_messaging.infrastructure.exceptions import AccessDeniedException, CryptoException
 
 
 class AuditLogger:
@@ -29,7 +29,7 @@ class AuditLogger:
 
     def read_all(self, requester):
         if not requester.is_admin():
-            raise PermissionError("Administrator role required")
+            raise AccessDeniedException("Administrator role required")
         try:
             lines = self._path.read_text(encoding="utf-8").splitlines()
         except FileNotFoundError:
