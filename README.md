@@ -60,6 +60,8 @@ Từ thư mục repo:
 .\.venv\Scripts\python.exe -m ruff check src tests
 ```
 
+Đóng gói hai bản EXE (`dist\CryptoLab.exe` và `dist\CryptoLab-Desktop.exe`) bằng `tools\build_exe.cmd`. Máy không có Tkinter sẽ tự bỏ qua `tests/exchange/test_desktop.py`.
+
 Mã nguồn tại [`c81de49`](https://github.com/ngminhduc129/OOP_project/commit/c81de492d6c1b11cf2f21f2fd1d82ad96f249ab0) đã qua **385/385 ca kiểm thử trên Windows**. Kết quả này là của mã nguồn, không thay thế kiểm thử EXE trên máy khác.
 
 | Thư mục | Nội dung |
