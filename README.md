@@ -69,5 +69,3 @@ Mã nguồn tại [`c81de49`](https://github.com/ngminhduc129/OOP_project/commit
 | [`src/secure_messaging/business/`](src/secure_messaging/business) | Các thành phần mã hóa, chữ ký và số học. |
 | [`src/secure_messaging/entities/`](src/secure_messaging/entities), [`infrastructure/`](src/secure_messaging/infrastructure) | Mô hình dữ liệu, kho và giao dịch SQLite. |
 | [`tests/`](tests) | Kiểm thử đơn vị, tích hợp và giao diện. |
-
-Thiết kế: [Sheet OOP CryptoLab](https://docs.google.com/spreadsheets/d/1gFslZv_xJqyHe4Zk-93T5r6IkbhblCdGQBzpCpBbF9U/edit) và [hợp đồng tích hợp](docs/report/t04_contracts_multiuser.md).
