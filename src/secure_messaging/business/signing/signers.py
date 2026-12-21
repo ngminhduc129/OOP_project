@@ -1,7 +1,7 @@
 import hashlib
 from typing import Protocol
 
-from cryptography.exceptions import InvalidSignature
+from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, padding, utils
 
@@ -44,10 +44,10 @@ class _Signer:
     def verify(self, digest, signature, public):
         if public.algorithm != self.key_type or len(digest) != self.digest_size:
             return False
-        key = serialization.load_der_public_key(public.export())
         try:
+            key = serialization.load_der_public_key(public.export())
             key.verify(signature, digest, *self.params)
-        except InvalidSignature:
+        except (InvalidSignature, ValueError, UnsupportedAlgorithm):
             return False
         return True
 
