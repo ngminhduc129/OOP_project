@@ -1,6 +1,6 @@
 from datetime import UTC, datetime
 
-from secure_messaging.infrastructure.exceptions import CryptoException
+from secure_messaging.infrastructure.exceptions import AccessDeniedException, CryptoException
 from secure_messaging.infrastructure.key_errors import KeyExpiredException, KeyRevokedException
 from secure_messaging.infrastructure.repositories import IKeyRepository
 from secure_messaging.services.key_pair_factory import KeyPairFactory
@@ -29,7 +29,7 @@ class KeyService:
 
     def revoke(self, owner, requester):
         if not requester.is_admin():
-            raise PermissionError("Administrator role required")
+            raise AccessDeniedException("Administrator role required")
         self._repo.revoke(owner)
         event = {
             "time": datetime.now(UTC).isoformat(),

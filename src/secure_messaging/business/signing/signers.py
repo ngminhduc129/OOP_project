@@ -1,7 +1,7 @@
 import hashlib
 from typing import Protocol
 
-from cryptography.exceptions import InvalidSignature
+from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, padding, utils
 
@@ -37,17 +37,23 @@ class _Signer:
     digest_size = 32
 
     def sign(self, digest, private):
-        if len(digest) != self.digest_size or private.algorithm != self.key_type:
+        if (
+            not isinstance(digest, bytes)
+            or len(digest) != self.digest_size
+            or private.algorithm != self.key_type
+        ):
             raise CryptoException("Invalid digest or signing key")
         return private._get_material().sign(digest, *self.params)
 
     def verify(self, digest, signature, public):
+        if not isinstance(digest, bytes) or not isinstance(signature, bytes):
+            return False
         if public.algorithm != self.key_type or len(digest) != self.digest_size:
             return False
-        key = serialization.load_der_public_key(public.export())
         try:
+            key = serialization.load_der_public_key(public.export())
             key.verify(signature, digest, *self.params)
-        except InvalidSignature:
+        except (InvalidSignature, ValueError, UnsupportedAlgorithm):
             return False
         return True
 

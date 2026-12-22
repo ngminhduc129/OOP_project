@@ -2,7 +2,7 @@ import json
 from datetime import UTC, datetime
 from pathlib import Path
 
-from secure_messaging.infrastructure.exceptions import CryptoException
+from secure_messaging.infrastructure.exceptions import AccessDeniedException, CryptoException
 
 
 class AuditLogger:
@@ -14,7 +14,8 @@ class AuditLogger:
 
     def on_message_processed(self, event):
         record = {field: event[field] for field in ("time", "user", "action", "result")}
-        record.update({field: event[field] for field in ("algorithm", "owner", "reason") if field in event})
+        optional = ("algorithm", "owner", "reason")
+        record.update({field: event[field] for field in optional if field in event})
         self._append(record)
 
     def _append(self, record):
@@ -29,13 +30,18 @@ class AuditLogger:
 
     def read_all(self, requester):
         if not requester.is_admin():
-            raise PermissionError("Administrator role required")
+            raise AccessDeniedException("Administrator role required")
         try:
             lines = self._path.read_text(encoding="utf-8").splitlines()
         except FileNotFoundError:
             lines = []
         except OSError as exc:
             raise CryptoException("Cannot read audit log") from exc
-        lines.append(self._append({"time": datetime.now(UTC).isoformat(),
-                                       "user": requester.name, "action": "view_log", "result": "ok"}))
+        viewed = {
+            "time": datetime.now(UTC).isoformat(),
+            "user": requester.name,
+            "action": "view_log",
+            "result": "ok",
+        }
+        lines.append(self._append(viewed))
         return lines

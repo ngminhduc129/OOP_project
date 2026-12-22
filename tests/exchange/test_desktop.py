@@ -2,10 +2,11 @@
 
 import gc
 import time
-import tkinter as tk
-from tkinter import ttk
 
 import pytest
+
+tk = pytest.importorskip("tkinter")
+ttk = pytest.importorskip("tkinter.ttk")
 
 from secure_messaging.services.exchange import Exchange
 from secure_messaging.ui.exchange_app import Demo, DesktopApp

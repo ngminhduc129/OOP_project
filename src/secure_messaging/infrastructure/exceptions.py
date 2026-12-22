@@ -11,3 +11,10 @@ class CryptoException(Exception):
 
     Thông điệp không được chứa khóa riêng, bản rõ hay mật khẩu (QT9).
     """
+
+
+class AccessDeniedException(CryptoException, PermissionError):
+    """Tác nhân không có quyền thực hiện thao tác (QT10).
+
+    Kế thừa cả ``PermissionError`` để mã cũ bắt ``PermissionError`` vẫn chạy đúng.
+    """

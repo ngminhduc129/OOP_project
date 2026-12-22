@@ -62,7 +62,7 @@ def users(tmp_path_factory):
     return x, root, *pair(x, alice_algorithm="RSA")
 
 
-@pytest.mark.parametrize("body", ["Chào bạn!".encode(), bytes(range(256)) * 128])
+@pytest.mark.parametrize("body", ["Chào bạn!".encode(), bytes(range(256)) * 128], ids=["short", "32KiB"])
 @pytest.mark.parametrize(
     ("algo", "size"),
     [("AES", 16), ("AES", 24), ("AES", 32), ("CHACHA20", 32), ("RSA", 0), ("ECC", 0)],
